@@ -1,0 +1,1 @@
+{"name": "샘플-스캔본-A4", "title": "샘플 시험 · 스캔한 PDF (A4)", "profile": "scan-a4", "src": ["01.pdf"], "pages": [1], "pyfiles": [1], "pdf": "out/샘플 시험 · 스캔한 PDF (A4).pdf", "qa": "QA PASS  (fail 0, warn 0)", "todo": {"ocr": 0, "rows": 0, "ocrfail": 0, "pts": 0}, "answerpage": false, "rendered": [1], "dewarped": true, "running": [], "mtime": 1795847734.2306197}

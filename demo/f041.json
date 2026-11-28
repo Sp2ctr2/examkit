@@ -1,0 +1,1 @@
+{"name": "샘플-B4-3단", "title": "샘플 시험 · B4 3단 테두리 양식", "profile": "b4-3col-frame", "src": ["01.jpg"], "pages": [1], "pyfiles": [1], "pdf": "out/샘플 시험 · B4 3단 테두리 양식.pdf", "qa": "QA PASS  (fail 0, warn 0)", "todo": {"ocr": 0, "rows": 0, "ocrfail": 0, "pts": 0}, "answerpage": false, "rendered": [1], "dewarped": true, "running": [], "mtime": 1795847734.2301779}

@@ -1,0 +1,1 @@
+{"n": 1, "text": "from build import *\ndef page():\n    s = frame(1, 1, divider_top=246)\n    s += label(990, 175, \"2026학년도 2학기 기말고사 자체시험\", 44, \"ttl2\", center=True)\n    s += rect(176, 831, 958, 1107, 2.5)\n    s += rect(1022, 345, 1804, 621, 2.5)\n    s += place_all(1, W + \"/c/p1.txt\")\n    return s\n", "blocks": []}
