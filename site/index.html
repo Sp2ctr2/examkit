@@ -1377,7 +1377,7 @@ dialog.wide[open]{display:flex}
 </div>
 <div class="toast" id="toast" role="status"><span id="toastText"></span><button class="toast-a" id="toastAct" hidden></button></div>
 
-<script src="local.js?v=148f7b79d4"></script>
+<script src="local.js?v=05a13e5953"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js" crossorigin="anonymous"></script>
 <script>
@@ -2267,7 +2267,8 @@ function drawStage(resetScroll) {
   const w = Math.round(viewW());
   $('#zoomVal').textContent = Math.round(curZ() * 100) + '%';
   $$('#zoomBar .zb').forEach((b) => b.classList.toggle('on', b.dataset.zoom === S.zoom));
-  const rendered = i.rendered.includes(n);
+  const reflow = i.style && i.style !== 'original';         // re-typeset styles: pages no longer line up with the scan
+  const rendered = !reflow && i.rendered.includes(n);
   const q = Math.min(2000, Math.ceil(w * (window.devicePixelRatio || 1) / 200) * 200);   // steps: a little zoom reuses the image
   const show = $('#showBlocks').checked; const sk = scanKind();
   const marks = () => {
@@ -2286,7 +2287,7 @@ function drawStage(resetScroll) {
   }).join('') : ''}</svg>`;
   const pg = (kind, label, withSvg, top) => `<div class="pg ${withSvg ? 'left' : ''}" style="width:${w}px;aspect-ratio:${PW}/${SH}">${label ? `<span class="lbl">${label}</span>` : ''}
       <img src="${esc(img(kind, n, q))}" alt="">${top || ''}${withSvg ? svg() : ''}</div>`;
-  const norender = '<div class="nodata">미리보기 없음</div>';
+  const norender = reflow ? `<div class="nodata">${esc((STYLES.find((x) => x[0] === i.style) || ['', i.style])[1])} · 결과 탭에서 보기</div>` : '<div class="nodata">미리보기 없음</div>';
   if (S.view === 'scan') st.innerHTML = pg(sk, '', true);
   else if (S.view === 'render') st.innerHTML = rendered ? pg('render', '', true) : pg(sk, '', true, norender);
   else if (S.view === 'overlay') st.innerHTML = pg(sk, '', true, rendered ? `<img class="top" src="${esc(img('render', n, q))}" style="opacity:${$('#opacity').value / 100}" alt="">` : norender);

@@ -119,7 +119,7 @@ def exam_info(name):
     pdfs = sorted(glob.glob(d + '/out/*.pdf'), key=os.path.getmtime)
     txt = ''.join(open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt'))
     running = [j for j in JOBS.values() if j['exam'] == name and j.get('root') == uroot() and j['code'] is None]
-    return dict(name=name, title=cfg.get('title', ''), profile=cfg.get('profile', 'cnu-b4'), profile_auto=bool(cfg.get('profile_auto')),
+    return dict(name=name, title=cfg.get('title', ''), style=cfg.get('style') or 'original', profile=cfg.get('profile', 'cnu-b4'), profile_auto=bool(cfg.get('profile_auto')),
                 profile_detected=cfg.get('profile_detected'), src=src_files(d),
                 pages=pages(d), pyfiles=sorted(int(m.group(1)) for p in glob.glob(d + '/p[0-9]*.py') for m in [re.fullmatch(r'p(\d+)\.py', os.path.basename(p))] if m),
                 pdf=os.path.relpath(pdfs[-1], d) if pdfs else None, qa=qa_head(d),

@@ -81,6 +81,9 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 `"paper": "A4"|"B4"`(기본: 프로필 용지), `"columns": 1|2`, `"font_size"`(pt), `"meta": {exam_title, subject, date, period, grade, type}`,
 `"brand": {name, logo: "brand/logo.png"(시험 폴더 기준), color}`(학원형). 정답이 있으면 같은 양식의 정답 쪽이 붙는다.
 원본 대조 QA는 원본 양식에서만 한다.
+줄 끝에서 끊긴 한글 낱말을 다시 이을 때(띄어쓰기 판단)는 그 시험의 글자 통계와 일반 한국어 띄어쓰기 표
+`engine/kospace.json`을 함께 쓴다. 이 표(음절·음절쌍 빈도와 모델 가중치)는 한국어 위키백과
+(ko.wikipedia.org, CC BY-SA 4.0)에서만 만들었다 — 시험지 내용은 들어 있지 않다.
 
 ## 1. 양식 프로필 (`profiles/*.json`, 자세히: `profiles/README.md`)
 
@@ -119,6 +122,8 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
   OCR 방식: 줄마다 띠를 잘라 인식(줄이 섞이지 않음). 엔진은 **PaddleOCR PP-OCRv5 한국어 모델**(ONNX, `ek setup`이 받음,
   없으면 Tesseract kor+eng로 자동 대체) → 한글 줄은 스캔의 실제 빈칸 폭으로 띄어쓰기 재구성(줄마다 글자/단어 간격 자동 분리)
   (밑줄·박스 선은 빼고 잼) → 인식기가 놓친 마침표·쉼표·말줄임표(……, ⋯⋯)를 인쇄 모양에서 복원
+  → 인식기가 자신 없던 음절은 인식기가 내놓은 후보 중 한국어 음절 n-gram(`engine/kolm.npz`, 한국어 위키백과에서 집계,
+  **CC BY-SA 4.0**, 만들기: `engine/kolm_build.py`)이 문맥상 가장 그럴듯한 것으로 고름(문향→문항, 디를→다를)
   → 줄 끝 연필 자국·`[뒷면 계속]` 제거 → 줄 앞 동그라미를 이미지로 감지해 ①~⑤ 복원, 배점 `[N점]` 자동 기입.
   신뢰도가 낮은 줄은 `«OCR? …»`로 표시(QA FAIL).
   정확도(`ek ocreval`, 글자 오류율): 실제 영어 시험 2.9%(줄의 57%가 완전히 정확), 실제 국어 시험 4.8%(필기 많은 사진, 50%),

@@ -16,7 +16,7 @@ out = os.path.abspath(sys.argv[1])
 os.makedirs(out + '/model', exist_ok=True)
 
 # engine bundle for the worker (/kit inside Pyodide)
-SKIP = {'bench.py', 'selftest.py', 'usertest.py', 'ui_demo.py', 'webbuild.py', 'synth.py', 'datasync.py'}
+SKIP = {'kolm_build.py', 'bench.py', 'selftest.py', 'usertest.py', 'ui_demo.py', 'webbuild.py', 'synth.py', 'datasync.py'}
 
 
 def zipped(path, files):                                # fixed dates: the same files make the same zip (hash)
@@ -27,7 +27,7 @@ def zipped(path, files):                                # fixed dates: the same 
 
 
 files = [('engine/' + f, open(os.path.join(ENG, f), 'rb').read()) for f in sorted(os.listdir(ENG))
-         if (f.endswith('.py') and f not in SKIP) or f in ('style.css', 'reflow.js')]
+         if (f.endswith('.py') and f not in SKIP) or f in ('style.css', 'reflow.js', 'kospace.json', 'kolm.npz')]
 files.append(('engine/datasync.py', b'def restore(root): pass\ndef start(root): pass\n'))
 for d in ('profiles', 'template', 'styles'):
     for r, ds, fs in sorted(os.walk(os.path.join(KIT, d))):

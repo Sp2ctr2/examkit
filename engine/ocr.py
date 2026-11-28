@@ -236,7 +236,7 @@ def pp_lines(bands):
             import hashlib, _ekweb
             L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
             g_ = np.ascontiguousarray(b0)
-            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER)).encode()).hexdigest()
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, LM, LM_W, LM_TOP, LM_MIN)).encode()).hexdigest()
             if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); continue
             m0 = ppocr.misses()
         text, conf, marks = _pp_line(b0, ppocr)
@@ -265,7 +265,8 @@ def _pp_line(b, ppocr):
     rg = ring_glyphs(b) if RINGS else []
     pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
     m0 = ppocr.misses()
-    text, conf, ch = ppocr.recognise(pad)
+    text, conf, ch = ppocr.recognise(pad, alts=True)
+    alt = {q[0] - 10: q[3] for q in ch}; ch = [q[:3] for q in ch]
     rr = read_rings(rg, ppocr)                          # same model round as the line itself
     if ppocr.misses() > m0: return '', 0.0, ''          # browser: not read yet, everything below depends on it (next round)
     lat = sum(c.isascii() and c.isalpha() for c in text); han = sum('가' <= c <= '힣' for c in text)
@@ -298,6 +299,7 @@ def _pp_line(b, ppocr):
     if not rr and circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
         text = ' ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
     if not text.strip(): return '', -1.0, ''             # nothing readable: not text (a box corner, a speck)
+    if LM and han > lat: text = lm_fix(text, char_x(text, ch), alt)
     marks = ''
     if ul:
         xs = char_x(text, ch)
@@ -305,6 +307,29 @@ def _pp_line(b, ppocr):
         marks = _fill_marks(text, [next((k for a, z, k in ul if a - tol <= x <= z + tol), '') if x is not None and
                                    not CIRCLED_RE.match(c) else '' for x, c in zip(xs, text)])   # ⓐ__..__: the mark outside
     return text, conf * 100, marks
+
+
+LM = os.environ.get('OCR_LM', '1') == '1' and __import__('kolm').available()
+LM_W = float(os.environ.get('OCR_LM_W', 5.0))         # weight of the recogniser's own log probability
+LM_TOP = float(os.environ.get('OCR_LM_TOP', 0.85))   # unsure: its best syllable below this
+LM_MIN = float(os.environ.get('OCR_LM_MIN', 0.05))   # alternatives at least this likely
+
+
+def lm_fix(text, xs, alt):
+    """Korean syllables the recogniser was unsure of: among the syllables it offered at that place, the
+    one the syllable n-gram model (kolm.py) finds most likely in its context (3 either side) together with
+    the recogniser's own probability (문향 -> 문항, 디를 -> 다를, 비랍니다 -> 바랍니다)"""
+    import kolm
+    t = list(text)
+    for i, c in enumerate(t):
+        a = alt.get(xs[i]) if xs[i] is not None else None
+        if not a or not ('가' <= c <= '힣'): continue
+        cands = [(h, q) for h, q in a if '가' <= h <= '힣' and q >= LM_MIN]
+        if len(cands) < 2 or cands[0][1] >= LM_TOP: continue
+        lo, hi = max(0, i - 3), min(len(t), i + 4)
+        sc = lambda h, q: kolm.logp(''.join(t[lo:i] + [h] + t[i + 1:hi]), False) + LM_W * float(np.log2(q))
+        t[i] = max(cands, key=lambda hq: sc(*hq))[0]
+    return ''.join(t)
 
 
 def printed(b):
@@ -988,6 +1013,7 @@ def fill(n):
             mk = MARKS[where[i]] if where[i] < len(MARKS) else ''
             if mk: txt = markup(txt, restyle(texts[where[i]], mk, txt))
             if conf < LOWCONF or HANJA_GAP.search(txt): txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
+        if txt.endswith('»') and tail.startswith('»'): tail = ' ' + tail       # never '»»': a draft mark, then the points
         out.append(l[:m.start()] + txt + tail); touched.add(blk[0]); filled += 1
     out = [(l + ' ocr=1') if l.startswith('#') and l[1:].split()[0] in touched and 'ocr=1' not in l else l for l in out]
     open(path, 'w', encoding='utf-8').write('\n'.join(out))

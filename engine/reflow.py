@@ -90,7 +90,11 @@ class Render:
     def __init__(self, doc, style, cfg, inline, file_url):
         self.doc, self.style, self.cfg = doc, style, cfg
         self.tx = Text(inline); self.file_url = file_url
-        self.meta = doc.get('meta', {})
+        self.meta = m = dict(doc.get('meta', {}))
+        for k in ('exam_title', 'title'):                 # '2026학년도 (3)학년' -> '2026학년도 3학년'
+            if m.get(k): m[k] = re.sub(r'\(\s*(\d+)\s*\)', r'\1', str(m[k])).strip()
+        d = re.fullmatch(r'\s*(\d{4})[-./](\d{1,2})[-./](\d{1,2})\s*', str(m.get('date') or ''))
+        if d: m['date'] = f'{d.group(1)}년 {int(d.group(2))}월 {int(d.group(3))}일'
 
     # paragraphs ------------------------------------------------------
     def paras(self, ps, mode='prose'):
@@ -270,17 +274,17 @@ class Render:
         subj = m.get('subject') or ''
         pno = '<span class="rf-pno"></span>'; tot = '<span class="rf-ptot"></span>'
         if S == 'suneung':
-            sj = (subj + ' 영역') if subj and not subj.endswith('영역') and len(subj) <= 6 else (subj or title)
+            sj, sub = _area(subj, title)
             typ = m.get('type') or m.get('form') or (f'{m["grade"]}학년' if m.get('grade') else '')
             per = m.get('period') or ''.join(re.findall(r'\d+', str(m.get('session') or '')))
             cap = f'<span class="sn-cap">제 {E(str(per))} 교시</span>' if per else ''
             t1 = (f'<div class="sn-h sn-h1"><div class="sn-top"><span class="sn-exam">{E(title)}{" 문제지" if title and "문제" not in title else ""}</span>'
-                  f'<span class="sn-pn r">{pno}</span></div><div class="sn-mid">{cap}<span class="sn-subj">{E(sj)}</span>'
+                  f'<span class="sn-pn r">{pno}</span></div><div class="sn-mid">{cap}<span class="sn-subj">{E(sj)}</span>{sub}'
                   + (f'<span class="sn-type">{E(typ)}</span>' if typ else '') + '</div><div class="sn-rule"></div></div>')
-            even = (f'<div class="sn-h sn-h2"><div class="sn-mid"><span class="sn-pn l">{pno}</span><span class="sn-subj">{E(sj)}</span>'
+            even = (f'<div class="sn-h sn-h2"><div class="sn-mid"><span class="sn-pn l">{pno}</span><span class="sn-subj">{E(sj)}</span>{sub}'
                     + (f'<span class="sn-type">{E(typ)}</span>' if typ else '') + '</div><div class="sn-rule"></div></div>')
             odd = (f'<div class="sn-h sn-h2"><div class="sn-mid">' + (f'<span class="sn-type l">{E(typ)}</span>' if typ else '')
-                   + f'<span class="sn-subj">{E(sj)}</span><span class="sn-pn r">{pno}</span></div><div class="sn-rule"></div></div>')
+                   + f'<span class="sn-subj">{E(sj)}</span>{sub}<span class="sn-pn r">{pno}</span></div><div class="sn-rule"></div></div>')
             foot = ('<div class="sn-frac"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><line x1="0" y1="100" x2="100" y2="0"/></svg>'
                     f'<span class="a">{pno}</span><span class="b">{tot}</span></div>')
             return t1, even, odd, foot
@@ -291,7 +295,9 @@ class Render:
             if B.get('logo') and os.path.exists(os.path.join(self.exam, B['logo'])):
                 logo = f'<img src="{self.file_url(B["logo"])}" alt="">'
             meta = ' · '.join(x for x in (m.get('date'), (m.get('grade') + '학년') if m.get('grade') and '학년' not in title else '') if x)
-            t1 = (f'<div class="ac-h"><div class="ac-brand">{logo}<span class="ac-name">{E(name)}</span><span class="ac-meta">{E(meta)}</span></div>'
+            brand = (f'<div class="ac-brand">{logo}<span class="ac-name">{E(name)}</span><span class="ac-meta">{E(meta)}</span></div>'
+                     if (logo or name or meta) else '')
+            t1 = (f'<div class="ac-h">{brand}'
                   f'<div class="ac-band"><span class="ac-subj">{E(subj or title)}</span>' + (f'<span class="ac-title">{E(title)}</span>' if subj else '')
                   + '</div><div class="ac-id">이름 <span></span> 점수 <span class="sc">/ 100</span></div></div>')
             t2 = (f'<div class="ac-h ac-h2"><span class="ac-name">{E(name)}</span><span class="ac-t2">{E(title)}</span>'
@@ -316,6 +322,27 @@ class Render:
         t2 = f'<div class="cl-h cl-h2"><span>{E(title)} {E(subj)}</span><span class="p">{pno}</span></div>'
         foot = f'<div class="cl-f">{pno} / {tot}</div>'
         return t1, t2, t2, foot
+
+
+# 수능 영역 of a subject: the header prints the area; an elective subject goes beside it, smaller
+_AREAS = {'국어': ('화법과 작문', '언어와 매체', '화법과작문', '언어와매체', '독서', '문학'),
+          '수학': ('확률과 통계', '미적분', '기하', '수학Ⅰ', '수학Ⅱ', '수학I', '수학II'),
+          '영어': (), '한국사': (),
+          '사회탐구': ('생활과 윤리', '윤리와 사상', '한국지리', '세계지리', '동아시아사', '세계사', '경제', '정치와 법', '사회·문화', '사회문화'),
+          '과학탐구': ('물리학Ⅰ', '물리학Ⅱ', '화학Ⅰ', '화학Ⅱ', '생명과학Ⅰ', '생명과학Ⅱ', '지구과학Ⅰ', '지구과학Ⅱ', '물리학', '화학', '생명과학', '지구과학'),
+          '직업탐구': (), '제2외국어/한문': ('독일어Ⅰ', '프랑스어Ⅰ', '스페인어Ⅰ', '중국어Ⅰ', '일본어Ⅰ', '러시아어Ⅰ', '아랍어Ⅰ', '베트남어Ⅰ', '한문Ⅰ')}
+
+
+def _area(subj, title=''):
+    """-> (big header text, small elective HTML)"""
+    s = (subj or '').strip()
+    if not s: return (title or ''), ''
+    if s.endswith('영역'): return s, ''
+    for area, el in _AREAS.items():
+        if s == area: return area + ' 영역', ''
+        if s in el or s.replace(' ', '') in [e.replace(' ', '') for e in el]:
+            return area + ' 영역', f'<span class="sn-el">({H.escape(s)})</span>'
+    return (s + ' 영역') if len(s) <= 4 else s, ''
 
 
 def _plain(t):

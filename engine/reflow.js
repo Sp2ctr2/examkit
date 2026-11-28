@@ -141,7 +141,7 @@
       let before = 0, after = 0, inA = 0, inB = 0;
       for (const l of L) {
         const n = Math.max(1, l[3]);
-        if (l[0] >= a - 1 && l[1] <= c) { before += n; if (lo !== undefined && l[0] >= lo - 1) inA += n; }
+        if (l[1] > a + 1 && l[1] <= c) { before += n; if (lo !== undefined && l[0] >= lo - 1) inA += n; }
         else if (l[0] >= c) { after += n; if (lo !== undefined && l[1] <= hi + 1) inB += n; }
       }
       if (before < minBefore || after < minAfter) continue;

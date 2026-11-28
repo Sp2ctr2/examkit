@@ -118,7 +118,7 @@ def _framed(B, H, V, lim):
     return [max(lim[0], x0 - 3), max(lim[1], min([B[1]] + ys0)), min(lim[2], x1 + 3), min(lim[3], max([B[3]] + ys1))]
 
 
-def find(o, lines, H, V, cols, y0, y1, line_h=30):
+def find(o, lines, H, V, cols, y0, y1, line_h=30, boxes=()):
     """o: grey scan; lines: ruled-line mask; H/V: merged rule segments (layout.rules); cols: [(x0, x1)];
     y0..y1: body range -> picture boxes"""
     nw = nonwhite(o, lines)
@@ -143,6 +143,11 @@ def find(o, lines, H, V, cols, y0, y1, line_h=30):
         lim = (cx0, y0, cx1, y1)
         for B in C:
             lm = _limits(B, H, V, lim)
+            cx, cy = (B[0] + B[2]) / 2, (B[1] + B[3]) / 2
+            for (bx0, by0, bx1, by1) in boxes:          # a picture inside a box (〈보기〉) stays inside it
+                if bx0 < cx < bx1 and by0 < cy < by1 and (bx1 - bx0) * (by1 - by0) > 3 * (B[2] - B[0]) * (B[3] - B[1]):
+                    lm = (max(lm[0], bx0 + 5), max(lm[1], by0 + 5), min(lm[2], bx1 - 5), min(lm[3], by1 - 5))
+                    B = [max(B[0], lm[0]), max(B[1], lm[1]), min(B[2], lm[2]), min(B[3], lm[3])]
             B = _grow(list(B), comps, lm, tall=int(1.9 * line_h), pic=pic)
             B = _sideways(B, pic, lm)
             B = _framed(B, H, V, lm)
@@ -179,7 +184,8 @@ def _split(b, pic, gap=18):
     sub = pic[y0:y1, x0:x1]
     if sub.size == 0: return []
     for axis in (0, 1):
-        prof = sub.mean(axis) > 0.003
+        d = sub.mean(axis)
+        prof = d > (max(0.003, 0.12 * float(np.median(d))) if axis == 0 else 0.003)   # a pale band between two photos side by side counts as a gap
         idx = np.where(prof)[0]
         if not len(idx): return []
         runs = np.split(idx, np.where(np.diff(idx) > gap)[0] + 1)

@@ -31,7 +31,7 @@
 .st-academy .ac-band{margin-top:0.4em;background:var(--accent);color:#fff;border-radius:0.5em;padding:0.55em 1em 0.6em;display:flex;align-items:baseline;gap:0.8em}
 .st-academy .ac-subj{font-weight:800;font-size:2em;line-height:1.15;letter-spacing:-0.02em}
 .st-academy .ac-title{font-weight:500;font-size:1.1em;line-height:1.3}
-.st-academy .ac-id{display:flex;gap:1.4em;justify-content:flex-end;margin-top:0.7em;font-size:1em;line-height:1.5;color:#333}
+.st-academy .ac-id{display:flex;gap:1.4em;justify-content:flex-end;margin-top:0.9em;padding-bottom:0.2em;font-size:1em;line-height:1.5;color:#333}
 .st-academy .ac-id span{display:inline-block;border-bottom:1px solid #333;min-width:7em;padding-left:0.2em}
 .st-academy .ac-id span.sc{min-width:4.5em;text-align:right;padding-right:0.2em}
 .st-academy .ac-h2{display:flex;align-items:center;gap:0.6em;border-bottom:2px solid var(--accent);padding-bottom:0.35em}

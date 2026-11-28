@@ -42,7 +42,7 @@ doc.json (version 1)
   Choice: {"n": "①", "text"} or {"n": "①", "cells": [text, ...]} (table layout)
   Every item has "at": [page, column, y] (where it starts in the original).
 """
-import os, re, sys, json, html as H
+import os, re, sys, json, math, html as H
 from collections import Counter
 
 CIRC = '①②③④⑤⑥⑦⑧⑨⑩'
@@ -215,6 +215,18 @@ _KPART = set('은 는 이 가 을 를 에 의 도 로 와 과 고 며 면 서 �
 _KEND = set('은 는 을 를 에 의 도 와 과 고 며 면 서 게 다 요 듯 께 랑 만 뿐 한 된 할 될 던 처럼 까지 부터 에서 에게 으로 로서 로써'.split())
 
 
+_KSOLO = set('그 이 저 및 등 수 것 때 더 안 못 잘 또 각 한 두 세 네 새 온 옛 첫 큰 내 제 왜 곧 꼭 늘 참 좀 너 나 날 뭐 줄 뿐 데 듯 채 척 번 개 명 년 월 일 시 분 곳 앞 뒤 위 밑 속 안 밖 말 글 길 집 돈 땅 물 불 눈 손 발 몸 맘 꿈 별 달 해 산 강 꽃 풀 책 칸 쪽 장 편 권 판 차 회 점 겸 및'.split())
+_GEN = [None]
+
+
+def _general():
+    """general Korean spacing table + model weights (engine/kospace.json, from the Korean Wikipedia, CC BY-SA 4.0)"""
+    if _GEN[0] is None:
+        try: _GEN[0] = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kospace.json'), encoding='utf-8'))
+        except (OSError, ValueError): _GEN[0] = dict(weights=[0.3, 0.6, 0.4, 1.3] + [0] * 12, syl={}, pairs={})
+    return _GEN[0]
+
+
 def _hangul(c): return '가' <= c <= '힣'
 
 
@@ -248,26 +260,42 @@ class Joiner:
         m = list(self.TOK.finditer(_plain(s)))
         return (m[-1].group(0) if last else m[0].group(0)) if m else ''
 
-    def score(self, A, B, pb):
-        """> 0: a space between word piece A (end of a line) and B (start of the next)"""
-        import math
+    def features(self, A, B, pb, gen=None):
+        """features of a join between word piece A (end of a line) and B (start of the next).  gen: the general
+        table (engine/kospace.json: syllable / syllable-pair counts and the model weights, learned from the Korean
+        Wikipedia, CC BY-SA 4.0 — no exam text) or, in training, a stats Counter"""
         st, v = self.st, self.v
         ca, cb = A[-1], B[0]
         lg = lambda p, q: math.log((p + 0.5) / (q + 0.5))
-        # weights fitted on two real exams (Korean + English, every split point of every line, leave-one-line-out): 92.6 %
-        sc = 0.3
-        sc += 0.6 * lg(st['e' + ca], st['o' + ca] - st['e' + ca])          # ca often ends a word
-        sc += 0.4 * lg(st['s' + cb], st['o' + cb] - st['s' + cb])          # cb often starts a word
-        sc += 1.3 * lg(st['x' + ca + cb], st['w' + ca + cb])                # the pair across a space vs inside a word
-        ab = v.get(A + B, 0)
-        if ab: sc -= 2.0 + min(ab, 4) * 0.5                                  # the joined word occurs elsewhere
+        G = gen if gen is not None else _general()
+        if isinstance(G, dict) and 'st' in G:                       # training: raw counts
+            gs = G['st']; ge = (gs['e' + ca], gs['o' + ca]); gb = (gs['s' + cb], gs['o' + cb]); gp = (gs['x' + ca + cb], gs['w' + ca + cb])
+        else:
+            sa = G['syl'].get(ca, [0, 0, 0]); sb = G['syl'].get(cb, [0, 0, 0]); pp = G['pairs'].get(ca + cb, [0, 0])
+            ge = (sa[0], sa[2]); gb = (sb[1], sb[2]); gp = (pp[0], pp[1])
         rest = pb.split()[0] if pb.split() else pb
         rest = re.sub(r'[^가-힣]+$', '', rest)
-        if rest in _KPART: sc -= 1.6
-        if A.endswith('다') and re.match(r'(면|는|고|가|며|니|지만|던|든지|라|만)', B): sc -= 1.5
-        if v.get(B, 0) >= 2 and (len(B) >= 2 or v[B] >= 4): sc += 0.7
-        if v.get(A, 0) >= 2 and len(A) >= 2: sc += 0.5
-        return sc
+        jong = (ord(ca) - 0xAC00) % 28
+        ab = v.get(A + B, 0)
+        return [
+            lg(st['e' + ca], st['o' + ca] - st['e' + ca]),          # this exam: ca ends a word
+            lg(st['s' + cb], st['o' + cb] - st['s' + cb]),          # this exam: cb starts a word
+            lg(st['x' + ca + cb], st['w' + ca + cb]),               # this exam: the pair across a space / inside a word
+            lg(ge[0], ge[1] - ge[0]), lg(gb[0], gb[1] - gb[0]), lg(gp[0], gp[1]),     # the same, general
+            math.log1p(ab),                                         # the joined word occurs elsewhere
+            1.0 if rest in _KPART else 0.0,                         # the next line starts with a bare particle / ending
+            1.0 if (A.endswith('다') and re.match(r'(면|는|고|가|며|니|지만|던|든지|라|만)', B)) else 0.0,
+            math.log1p(v.get(B, 0)) if len(B) >= 2 else 0.0,
+            math.log1p(v.get(A, 0)) if len(A) >= 2 else 0.0,
+            1.0 if len(A) == 1 else 0.0, 1.0 if len(rest) == 1 else 0.0,
+            1.0 if jong in (4, 8) else 0.0,                         # ㄴ / ㄹ final: adnominal endings (한, 된, 할 …)
+            1.0 if (len(A) == 1 and A in _KSOLO) else 0.0,          # one-syllable words (그, 이, 및, 등, 몇 …)
+        ]
+
+    def score(self, A, B, pb):
+        """> 0: a space between word piece A (end of a line) and B (start of the next)"""
+        w = _general()['weights']
+        return w[0] + sum(a * b for a, b in zip(w[1:], self.features(A, B, pb)))
 
     def space(self, a, b):
         """True: a space between line a and line b"""

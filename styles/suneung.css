@@ -25,6 +25,7 @@
 .st-suneung .sn-pn.l{left:0.1em}
 .st-suneung .sn-mid{position:relative;height:3.3em;text-align:center}
 .st-suneung .sn-subj{display:inline-block;font-weight:800;font-size:3em;line-height:1.1;letter-spacing:0.02em}
+.st-suneung .sn-el{display:inline-block;margin-left:0.35em;font-weight:700;font-size:1.5em;line-height:1.1;vertical-align:0.15em}
 .st-suneung .sn-cap{position:absolute;left:0;top:0.75em;border:1.3px solid #111;border-radius:1.2em;padding:0.08em 0.75em 0.02em;font-family:var(--body);font-weight:700;font-size:1.35em;line-height:1.45}
 .st-suneung .sn-type{position:absolute;right:0;top:0.6em;border:1.6px solid #111;border-radius:0.3em;padding:0.12em 0.45em 0.06em;font-weight:800;font-size:1.45em;line-height:1.35;letter-spacing:0.02em}
 .st-suneung .sn-type.l{left:0;right:auto}
