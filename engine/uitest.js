@@ -54,6 +54,7 @@ function log(...a) { console.log(...a); }
         await p.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
         await p.waitForSelector('#examList li', { timeout: 60000 }); await p.waitForTimeout(500);
         await p.click('#newExamBtn');
+        await p.click('#newAdv summary');                     // folder name: under its disclosure
         await p.fill('#newForm input[name=name]', 'uitest-' + br);
         await p.fill('#newForm input[name=title]', 'UI 테스트 ' + br);
         await p.selectOption('#newProfile', 'scan-a4');

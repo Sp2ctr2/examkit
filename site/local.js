@@ -15,13 +15,17 @@
   function splash() {
     const d = document.createElement('div');
     d.id = 'ekSplash';
-    d.innerHTML = '<div class="eks-card"><div class="eks-brand"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="1.5" width="11" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 6h5M6.5 9h5M6.5 12h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>examkit</span></div>'
-      + '<div class="eks-bar"><i></i></div><div class="eks-t">준비 중</div><div class="eks-n">시험지는 이 기기에서만 처리·저장됩니다</div></div>';
+    d.innerHTML = '<div class="eks-card"><svg class="eks-mark" width="36" height="36" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="1.5" width="11" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M6.5 6h5M6.5 9h5M6.5 12h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>'
+      + '<div class="eks-brand">examkit</div><div class="eks-bar"><i></i></div><div class="eks-t">준비 중</div>'
+      + '<div class="eks-n"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>이 기기 안에서만 처리 · 저장</div></div>';
     const st = document.createElement('style');
-    st.textContent = '#ekSplash{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:var(--bg,#fafafa);color:var(--text,#111);font:14px/1.5 var(--font,system-ui,sans-serif)}'
-      + '.eks-card{width:min(320px,86vw);display:flex;flex-direction:column;gap:12px}.eks-brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}'
-      + '.eks-bar{height:3px;background:var(--line,#e5e5e5);border-radius:2px;overflow:hidden}.eks-bar i{display:block;height:100%;width:3%;background:currentColor;transition:width .4s}'
-      + '.eks-t{color:var(--text-2,#555)}.eks-n{color:var(--text-3,#888);font-size:12.5px}#ekSplash.err .eks-t{color:var(--bad,#b42318)}';
+    st.textContent = '#ekSplash{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:var(--bg,#fafafa);color:var(--text,#0a0a0b);font:13px/1.5 var(--font,system-ui,sans-serif);padding:24px;-webkit-font-smoothing:antialiased}'
+      + '.eks-card{width:min(240px,80vw);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}'
+      + '.eks-mark{color:var(--text,#0a0a0b);margin-bottom:2px}.eks-brand{font-weight:700;font-size:16px;letter-spacing:-.02em;margin-bottom:10px}'
+      + '.eks-bar{width:100%;height:2px;background:var(--line-2,#dedee2);border-radius:2px;overflow:hidden}.eks-bar i{display:block;height:100%;width:3%;background:var(--text,#0a0a0b);border-radius:2px;transition:width .4s ease}'
+      + '.eks-t{color:var(--text-2,#52525b);font-size:12.5px;font-variant-numeric:tabular-nums;min-height:19px}'
+      + '.eks-n{position:fixed;left:0;right:0;bottom:calc(24px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;justify-content:center;gap:6px;color:var(--text-3,#7d7d86);font-size:12px}'
+      + '#ekSplash.err .eks-t{color:var(--bad,#ad3f39)}#ekSplash.err .eks-bar{display:none}';
     document.head.appendChild(st); document.body.appendChild(d);
     return {
       set(t, p) { d.querySelector('.eks-t').textContent = t; if (p != null) d.querySelector('.eks-bar i').style.width = Math.max(3, p) + '%'; },

@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>examkit</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/vendor/cm/lib/codemirror.css">
@@ -13,21 +13,27 @@
 </head>
 <body>
 <!--APP-->
-<header class="bar">
-  <button class="icon-btn" id="sideBtn" aria-label="시험 목록 접기/펴기" title="시험 목록 접기/펴기 ([)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
+<header class="bar" id="bar">
+  <button class="icon-btn" id="sideBtn" aria-label="시험 목록" title="시험 목록 ([)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.25 2.75v10.5" stroke="currentColor" stroke-width="1.4"/></svg></button>
   <div class="brand"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="1.5" width="11" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 6h5M6.5 9h5M6.5 12h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>examkit</span></div>
+  <button class="exam-sw" id="examsBtn" aria-label="시험 목록"><span class="exam-sw-t" id="examsBtnT">examkit</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="crumb" id="examHead"></div>
-  <div class="job" id="job" hidden><span class="job-t" id="jobText"></span><button class="btn sm ghost" id="jobStop">중지</button><span class="job-bar" aria-hidden="true"><i></i></span></div>
+  <div class="job" id="job" hidden>
+    <span class="job-t" id="jobText"></span>
+    <span class="job-bar" aria-hidden="true"><i></i></span>
+    <button class="btn sm ghost" id="jobStop">중지</button>
+  </div>
   <div class="bar-right" id="pipeline">
-    <div class="menu"><button class="btn" id="exportBtn" aria-haspopup="menu">내보내기</button><div class="menu-pop" id="exportMenu" role="menu" hidden></div></div>
-    <div class="menu"><button class="btn" id="stepsBtn" aria-haspopup="menu">실행</button><div class="menu-pop" id="stepsMenu" role="menu" hidden></div></div>
+    <div class="menu" id="exportWrap"><button class="btn" id="exportBtn" aria-haspopup="menu">내보내기<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="menu-pop" id="exportMenu" role="menu" hidden></div></div>
+    <div class="menu" id="stepsWrap"><button class="btn" id="stepsBtn" aria-haspopup="menu">실행<svg class="chev" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="menu-pop" id="stepsMenu" role="menu" hidden></div></div>
     <button class="btn primary step auto" data-step="auto" id="autoBtn">자동 처리</button>
-    <div class="menu"><button class="icon-btn" id="prefsBtn" aria-haspopup="menu" aria-label="환경 설정" title="환경 설정"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+    <div class="menu" id="prefsWrap"><button class="icon-btn" id="prefsBtn" aria-haspopup="menu" aria-label="메뉴" title="메뉴"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/></svg></button>
       <div class="menu-pop" id="prefsMenu" role="menu" hidden>
-        <div class="menu-h">화면</div>
+        <div class="menu-h">테마</div>
         <div class="seg block" id="themeSeg"><button data-th="system">시스템</button><button data-th="light">라이트</button><button data-th="dark">다크</button></div>
+        <button class="mi" id="logBtn">작업 기록</button>
         <button class="mi" id="shortcutsBtn">단축키<kbd>?</kbd></button>
-        <div id="localBox" hidden><hr><div class="menu-h" id="storeInfo">이 기기의 브라우저에 저장</div><a class="mi" id="backupBtn" href="/api/backup">전체 백업 (ZIP)</a><button class="mi" id="restoreBtn">백업에서 복원</button><input type="file" id="restoreFile" accept=".zip,application/zip" hidden></div>
+        <div id="localBox" hidden><hr><div class="menu-h" id="storeInfo">데이터</div><a class="mi" id="backupBtn" href="/api/backup">전체 백업 (ZIP)</a><button class="mi" id="restoreBtn">백업 복원</button><input type="file" id="restoreFile" accept=".zip,application/zip" hidden></div>
         <div id="userBox" hidden><hr><div class="menu-h" id="userName"></div><button class="mi" id="logoutBtn">로그아웃</button></div>
       </div>
     </div>
@@ -35,28 +41,31 @@
 </header>
 
 <div class="shell">
-  <aside class="side">
+  <aside class="side" id="side" aria-label="시험 목록">
+    <div class="side-head"><span class="side-t">시험</span><button class="icon-btn side-x" id="sideClose" aria-label="닫기"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
     <div class="side-top">
-      <input id="examSearch" type="search" placeholder="시험 검색" aria-label="시험 검색">
-      <button class="btn primary sm" id="newExamBtn">새 시험</button>
+      <div class="search"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><input id="examSearch" type="search" placeholder="검색" aria-label="시험 검색"></div>
+      <button class="btn primary" id="newExamBtn"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>새 시험</span></button>
     </div>
     <ul class="exam-list" id="examList"></ul>
     <div class="side-foot" id="rootInfo"></div>
   </aside>
+  <div class="scrim" id="scrim" hidden></div>
 
-  <main class="main">
+  <main class="main" id="main">
     <nav class="tabs" id="tabs" role="tablist">
-      <button data-tab="src" class="on" role="tab">원본</button>
-      <button data-tab="edit" role="tab">편집</button>
-      <button data-tab="qa" role="tab">검수</button>
-      <button data-tab="out" role="tab">결과</button>
-      <button data-tab="cfg" role="tab">설정</button>
+      <button data-tab="src" class="on" role="tab"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m3.5 14 4-4 3 3 2-2 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="tl">원본</span></button>
+      <button data-tab="edit" role="tab"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 4.5 15.5 7.5 7.5 15.5H4.5v-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m11 6 3 3" stroke="currentColor" stroke-width="1.5"/></svg><span class="tl">편집</span></button>
+      <button data-tab="qa" role="tab"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5h1.5M4 10h1.5M4 14.5h1.5M8.5 5.5H16M8.5 10H16M8.5 14.5H16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="tl">검수</span><span class="n" id="qaCount" hidden></span></button>
+      <button data-tab="out" role="tab"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 2.75h6l3.75 3.75v10.75h-9.75z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M11.25 3v3.75H15M8 13.5h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="tl">결과</span></button>
+      <button data-tab="cfg" role="tab"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h7M14.5 6h2M3.5 14h2M9.5 14h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12.5" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7.5" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span class="tl">설정</span></button>
     </nav>
+
+    <div class="notice" id="notice" hidden></div>
 
     <section class="panel" id="tab-src">
       <div class="toolbar">
-        <label class="btn" id="addFiles"><input type="file" id="fileSrc" multiple accept="image/*,.pdf,application/pdf" hidden>파일 추가</label>
-        <span class="hint">사진·스캔·PDF를 끌어다 놓아도 됩니다</span>
+        <label class="btn" id="addFiles"><input type="file" id="fileSrc" multiple accept="image/*,.pdf,application/pdf" hidden><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>파일 추가</label>
         <span class="grow"></span>
         <div class="seg" id="srcView"><button data-s="scan" class="on">펴진 쪽</button><button data-s="photo">원본 사진</button></div>
       </div>
@@ -64,25 +73,34 @@
     </section>
 
     <section class="panel" id="tab-edit">
-      <div class="edit">
+      <div class="edit" id="edit" data-m="view">
+        <div class="ed-mbar">
+          <div class="pnav"><button class="icon-btn" id="pgPrev" aria-label="이전 쪽"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="pgno" id="pgNo"></span><button class="icon-btn" id="pgNext" aria-label="다음 쪽"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+          <div class="seg" id="edMode"><button data-m="view" class="on">보기</button><button data-m="text">본문</button></div>
+          <button class="icon-btn" id="showBtn" aria-label="보기 옵션" title="보기 옵션"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h7M14.5 6h2M3.5 14h2M9.5 14h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12.5" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="7.5" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+        </div>
         <div class="film" id="film" aria-label="쪽"></div>
         <div class="work">
-          <div class="toolbar">
+          <div class="toolbar wtools" id="wtools">
+            <div class="sheet-h">보기</div>
             <div class="seg" id="viewMode" aria-label="보기">
               <button data-v="scan" class="on" title="원본 (1)">원본</button><button data-v="render" title="결과 (2)">결과</button><button data-v="overlay" title="겹쳐보기 (3)">겹침</button><button data-v="swipe" title="슬라이드 비교 (4)">슬라이드</button><button data-v="split" title="나란히 (5)">나란히</button><button data-v="diff" title="차이 (6)">차이</button>
             </div>
             <label class="ctl" id="opacityCtl" hidden><input type="range" id="opacity" min="0" max="100" value="55" aria-label="겹쳐보기 투명도"></label>
+            <div class="sheet-h">도구</div>
             <div class="seg" id="toolSeg" title="원본 위에서 끌어서 영역 지정">
               <button data-t="view" class="on">선택</button><button data-t="mask" title="손글씨 가림 그리기">가림</button><button data-t="rect" title="박스 그리기">박스</button><button data-t="block" title="텍스트 블록 그리기">블록</button>
             </div>
-            <label class="sw" title="블록 테두리 표시"><input type="checkbox" id="showBlocks" checked><span>테두리</span></label>
-            <label class="sw" title="줄들이 공유하는 왼쪽·오른쪽 끝과 선지 칸 위치"><input type="checkbox" id="showGuides"><span>정렬선</span></label>
-            <label class="sw" id="cleanCtl" title="그림자·책상 지우고 밝게"><input type="checkbox" id="cleanScan" checked><span>보정</span></label>
+            <div class="sws">
+              <label class="sw" title="블록 테두리"><input type="checkbox" class="tg" id="showBlocks" checked><span>테두리</span></label>
+              <label class="sw" title="정렬선"><input type="checkbox" class="tg" id="showGuides"><span>정렬선</span></label>
+              <label class="sw" id="cleanCtl" title="그림자·책상 지우고 밝게"><input type="checkbox" class="tg" id="cleanScan" checked><span>보정</span></label>
+            </div>
             <span class="coord" id="coord"></span>
           </div>
           <div class="viewer" id="viewer"><div class="stage" id="stage"></div></div>
           <div class="zoombar" id="zoomBar">
-            <button class="icon-btn" data-zoom="-" title="축소 (-)">−</button><span class="zv" id="zoomVal">100%</span><button class="icon-btn" data-zoom="+" title="확대 (+)">+</button>
+            <button class="icon-btn" data-zoom="-" title="축소 (-)" aria-label="축소"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><span class="zv" id="zoomVal">100%</span><button class="icon-btn" data-zoom="+" title="확대 (+)" aria-label="확대"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
             <span class="vsep"></span><button class="zb" data-zoom="page" title="쪽 맞춤 (0)">쪽</button><button class="zb on" data-zoom="fit" title="폭 맞춤">폭</button>
           </div>
         </div>
@@ -90,6 +108,7 @@
           <div class="ed-head">
             <div class="seg" id="fileSeg"><button data-f="text" class="on">본문</button><button data-f="page">레이아웃</button></div>
             <div class="find">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
               <input id="findQ" type="search" placeholder="모든 쪽에서 찾기" aria-label="찾기">
               <div class="find-pop" id="findPop" hidden>
                 <div class="find-row"><input id="findR" placeholder="바꿀 내용" aria-label="바꿀 내용"><button class="btn sm" id="replaceAll">모두 바꾸기</button></div>
@@ -110,15 +129,15 @@
     </section>
 
     <section class="panel" id="tab-qa">
-      <div class="qa-head" id="qaHead"></div>
-      <div id="todoWrap"><h3>검수할 곳</h3><table class="tbl" id="todoList"></table></div>
-      <div id="qaWrap"><h3>QA 항목</h3><table class="tbl" id="qaItems"></table></div>
-      <div id="tidyWrap"><h3>정리·정렬 <span class="sub" id="tidySum"></span></h3><table class="tbl" id="tidyList"></table></div>
-      <h3 id="qaLinesTitle">원본과 가장 다른 줄</h3>
-      <div id="qaLines"></div>
-      <div id="fontfit"></div>
-      <h3 id="sheetTitle">줄별 대조 시트</h3>
-      <div class="sheets" id="sheets"></div>
+      <div class="qa">
+        <div class="qa-head" id="qaHead"></div>
+        <div class="qa-sec" id="todoWrap"><h3>검수</h3><table class="tbl" id="todoList"></table></div>
+        <div class="qa-sec" id="qaWrap"><h3>QA 항목</h3><table class="tbl" id="qaItems"></table></div>
+        <div class="qa-sec" id="tidyWrap"><h3>정리·정렬 <span class="sub" id="tidySum"></span></h3><table class="tbl" id="tidyList"></table></div>
+        <div class="qa-sec"><h3 id="qaLinesTitle">차이 큰 줄</h3><div id="qaLines"></div></div>
+        <div class="qa-sec" id="fontfit"></div>
+        <div class="qa-sec"><h3 id="sheetTitle">대조 시트</h3><div class="sheets" id="sheets"></div></div>
+      </div>
     </section>
 
     <section class="panel" id="tab-out">
@@ -134,28 +153,29 @@
         <div class="card">
           <h3>시험</h3>
           <div class="fgrid">
-            <label for="cfgTitle">제목</label><input id="cfgTitle" name="title">
-            <label for="cfgSchool">학교</label><input id="cfgSchool" name="school">
-            <label for="cfgProfile">양식</label><div><select name="profile" id="cfgProfile"></select><div class="sub" id="profileDesc"></div></div>
+            <label for="cfgTitle">제목</label><input id="cfgTitle" name="title" autocomplete="off">
+            <label for="cfgSchool">학교</label><input id="cfgSchool" name="school" autocomplete="off">
+            <label for="cfgProfile">양식</label>
+            <div class="fmt-row"><select name="profile" id="cfgProfile"></select><span class="chip" id="profileAuto" hidden>자동 선택</span><button class="btn" type="button" id="profileRerun" hidden>다시 처리</button></div>
           </div>
         </div>
         <div class="card">
-          <div class="card-h"><h3>정답과 배점</h3><span class="grow"></span>
-            <label class="inl">문항 <input id="qCount" type="number" min="0" max="80" step="1"></label>
+          <div class="card-h"><h3>정답 · 배점</h3><span class="grow"></span>
+            <label class="inl">문항 <input id="qCount" type="number" min="0" max="80" step="1" inputmode="numeric"></label>
             <label class="inl">표기 <select id="cfgStyle" name="answer_style"><option value="circle">①②③</option><option value="digit">1 2 3</option></select></label>
           </div>
           <div class="akey" id="akey"></div>
           <div class="sum" id="pointSum"></div>
-          <label class="sw"><input type="checkbox" name="answerpage" id="cfgAnswerPage"><span>마지막 쪽에 정답 쪽 넣기</span></label>
+          <label class="sw"><input type="checkbox" class="tg" name="answerpage" id="cfgAnswerPage"><span>정답 쪽 추가</span></label>
         </div>
         <div class="card">
-          <div class="card-h"><h3>서술형</h3><span class="grow"></span><label class="inl">총점 <input id="cfgEssayPts" name="essay_points" type="number" min="0" step="1"></label></div>
+          <div class="card-h"><h3>서술형</h3><span class="grow"></span><label class="inl">총점 <input id="cfgEssayPts" name="essay_points" type="number" min="0" step="1" inputmode="decimal"></label></div>
           <textarea id="cfgEssay" name="essay" rows="8" spellcheck="false" placeholder="## 서술형 1&#10;(A) Robots are becoming smart."></textarea>
         </div>
         <details class="card">
           <summary>config.json</summary>
           <textarea id="cfgRaw" rows="18" spellcheck="false" aria-label="config.json"></textarea>
-          <div class="row"><button class="btn" type="button" id="cfgRawSave">JSON 저장</button></div>
+          <div class="row end"><button class="btn" type="button" id="cfgRawSave">JSON 저장</button></div>
         </details>
         <div class="cfg-foot"><span class="sub" id="cfgState"></span><button class="btn primary" type="submit">저장</button></div>
       </form>
@@ -163,18 +183,21 @@
 
     <div class="empty" id="emptyState">
       <div class="empty-body">
-        <h2>시험지 사진을 원본 양식 그대로, 깨끗한 PDF로</h2>
-        <div class="empty-acts"><button class="btn primary" id="emptyNew">새 시험 만들기</button><button class="btn" id="emptySample" hidden>샘플 사진으로 해보기</button></div>
-        <p class="empty-note" id="emptyNote" hidden>사진은 서버로 보내지지 않고 이 기기 안에서 처리·저장됩니다</p>
+        <svg class="empty-ic" width="40" height="40" viewBox="0 0 18 18" aria-hidden="true"><rect x="3.5" y="1.5" width="11" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="1"/><path d="M6.5 6h5M6.5 9h5M6.5 12h3" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+        <h2>첫 시험 만들기</h2>
+        <div class="empty-acts"><button class="btn primary lg" id="emptyNew">새 시험</button><button class="btn lg" id="emptySample" hidden>샘플로 보기</button></div>
+        <p class="empty-note" id="emptyNote" hidden><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>이 기기 안에서만 처리 · 저장</p>
       </div>
     </div>
-    <div class="dropcover" id="dropCover" hidden><span>여기에 놓으면 이 시험에 추가됩니다</span></div>
+    <div class="dropcover" id="dropCover" hidden><span>놓아서 추가</span></div>
+
+    <div class="mact" id="mact" hidden><div class="mact-btns" id="mactBtns"></div></div>
   </main>
 </div>
 
 <section class="log" id="log" data-state="idle">
   <button class="log-head" id="logHead" aria-expanded="false">
-    <span class="log-title" id="logTitle">작업 기록</span><span class="log-meta" id="logMeta"></span><span class="grow"></span><span class="log-tg" id="logToggle">펼치기</span>
+    <span class="log-title" id="logTitle">작업 기록</span><span class="log-meta" id="logMeta"></span><span class="grow"></span><svg class="log-tg" id="logToggle" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.5 8 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <div class="log-body"><ul class="log-hist" id="logHist"></ul><pre id="logBody"></pre></div>
 </section>
@@ -183,18 +206,25 @@
   <form method="dialog" id="newForm" class="dform">
     <h2>새 시험</h2>
     <label for="newTitle">제목</label>
-    <input id="newTitle" name="title" placeholder="2026년 OO중학교 3학년 2학기 기말고사 수학" required>
-    <label for="newName">폴더 이름</label>
-    <input id="newName" name="name" required placeholder="2026-2학기-기말-수학" pattern="[\w가-힣][\w가-힣 .\(\)\-]{0,60}">
-    <label for="newProfile">양식</label><select name="profile" id="newProfile"></select>
-    <div class="sub" id="newProfileDesc"></div>
+    <input id="newTitle" name="title" placeholder="예: 3학년 2학기 기말 영어" required autocomplete="off">
+    <label for="newProfile">양식</label>
+    <select name="profile" id="newProfile"></select>
+    <details class="adv" id="newAdv"><summary>폴더 이름</summary><input id="newName" name="name" placeholder="2026-2학기-기말-영어" autocomplete="off" aria-label="폴더 이름"></details>
     <div class="row end"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" value="ok">만들기</button></div>
+  </form>
+</dialog>
+<dialog id="fmtDlg">
+  <form method="dialog" id="fmtForm" class="dform">
+    <h2 id="fmtTitle">양식 바꾸기</h2>
+    <div class="fmt-list" id="fmtList" role="radiogroup" aria-label="양식"></div>
+    <p class="sub fmt-note" id="fmtNote">펴기부터 다시 · 본문 초안 새로 만듦</p>
+    <div class="row end"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" id="fmtOk" value="ok">바꾸고 다시 처리</button></div>
   </form>
 </dialog>
 <dialog id="askDlg">
   <form method="dialog" class="dform">
     <h2 id="askTitle"></h2><p class="sub" id="askText"></p>
-    <input id="askInput" hidden>
+    <input id="askInput" hidden autocomplete="off">
     <div class="row end"><button class="btn" value="cancel" formnovalidate>취소</button><button class="btn primary" id="askOk" value="ok">확인</button></div>
   </form>
 </dialog>
@@ -202,22 +232,22 @@
   <h2>단축키</h2>
   <table class="keys">
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>이전 · 다음 쪽</td></tr>
-    <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>원본 · 결과 · 겹쳐보기 · 슬라이드 · 나란히 · 차이</td></tr>
+    <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>원본 · 결과 · 겹침 · 슬라이드 · 나란히 · 차이</td></tr>
     <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>확대 · 축소 · 쪽 맞춤</td></tr>
     <tr><td><kbd>Ctrl</kbd> + 휠</td><td>확대 · 축소</td></tr>
     <tr><td><kbd>Space</kbd> + 끌기</td><td>화면 이동</td></tr>
-    <tr><td><kbd>[</kbd></td><td>시험 목록 접기 · 펴기</td></tr>
+    <tr><td><kbd>[</kbd></td><td>시험 목록</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>S</kbd></td><td>저장</td></tr>
-    <tr><td><kbd>Ctrl</kbd> <kbd>Enter</kbd></td><td>저장하고 미리보기</td></tr>
+    <tr><td><kbd>Ctrl</kbd> <kbd>Enter</kbd></td><td>저장 · 미리보기</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd></td><td>모든 쪽에서 찾기</td></tr>
   </table>
   <form method="dialog" class="row end"><button class="btn">닫기</button></form>
 </dialog>
 <dialog id="cornerDlg" class="wide">
-  <div class="corner-head"><h2 id="cornerTitle">모서리 지정</h2><span class="sub" id="cornerHint"></span><span class="grow"></span>
-    <button class="btn" id="cornerReset">다시 찍기</button><button class="btn" id="cornerAuto">자동 인식</button>
-    <button class="btn" id="cornerCancel">닫기</button><button class="btn primary" id="cornerSave" disabled>저장하고 다시 펴기</button></div>
+  <div class="corner-head"><h2 id="cornerTitle">모서리</h2><span class="sub" id="cornerHint"></span><span class="grow"></span>
+    <button class="icon-btn" id="cornerCancel" aria-label="닫기"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
   <div class="corner-stage" id="cornerStage"></div>
+  <div class="corner-foot"><button class="btn" id="cornerReset">초기화</button><button class="btn" id="cornerAuto">자동</button><span class="grow"></span><button class="btn primary" id="cornerSave" disabled>저장 · 다시 펴기</button></div>
 </dialog>
 <div class="login" id="loginView" hidden>
   <form class="login-card" id="loginForm" novalidate>
