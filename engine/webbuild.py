@@ -24,7 +24,7 @@ with zipfile.ZipFile(out + '/engine.zip', 'w', zipfile.ZIP_DEFLATED) as z:
     y = yaml.safe_load(open(KIT + '/vendor/ppocr/inference.yml', encoding='utf-8'))
     z.writestr('vendor/ppocr/chars.json', json.dumps([str(c) for c in y['PostProcess']['character_dict']], ensure_ascii=False))
 shutil.copy(KIT + '/vendor/ppocr/inference.onnx', out + '/model/rec.onnx')
-for f in ('local.js', 'worker.js', 'store.js', 'sw.js', 'painter.js', 'favicon.svg', 'sample.jpg'): shutil.copy(os.path.join(WEB, f), os.path.join(out, f))
+for f in ('local.js', 'worker.js', 'store.js', 'sw.js', 'painter.js', 'favicon.svg', 'sample.jpg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'): shutil.copy(os.path.join(WEB, f), os.path.join(out, f))
 font = KIT + '/vendor/pretendard/PretendardVariable.woff2'
 if os.path.exists(font): shutil.copy(font, out + '/pretendard.woff2')
 
@@ -37,7 +37,8 @@ page = f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name
 <title>examkit</title>
 <meta name="description" content="시험지 사진·스캔·PDF를 원본 양식 그대로 다시 조판한 깨끗한 PDF로. 모든 처리는 이 기기 안에서.">
 <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#fafafa">
-<link rel="icon" href="favicon.svg">
+<link rel="icon" href="favicon.svg"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="examkit"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script>try{{var t=localStorage.getItem('ek.theme');if(t&&t!=='system')document.documentElement.dataset.theme=t}}catch(e){{}}</script>
 <style>
