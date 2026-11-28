@@ -1,16 +1,24 @@
-/* one OCR model runner (onnxruntime-web, single thread); the page keeps a few of these and splits the
-   lines between them (web/local.js), so the model reads on several cores at once.
-   in:  {type:'run', id, items:[{x: ArrayBuffer of float32 [1,3,48,w], w}]}
-   out: {type:'done', id, out:[{idx, conf, t, top, topp}]}  (what ppocr.reduce() keeps per line)        */
+/* one OCR model runner (onnxruntime-web, single thread); the page keeps a few of these and hands each the
+   next line as soon as it is free (web/local.js), so the model reads on several cores at once.
+   in:  {type:'init', model}  -> {type:'ready', error?}   (loads the model: right when the runner starts)
+        {type:'run', items:[{x: ArrayBuffer of float32 [1,c,48,w], w, c}]}   c = 1: one channel, given to
+        the model three times (the engine's line images are grey: its three channels are the same)
+   out: {type:'done', out:[{idx, conf, t, top, topp}]}  (what ppocr.reduce() keeps per line)        */
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.wasm.min.mjs';
+import { cachingFetch } from './cache.js';
 
+self.fetch = cachingFetch;                        // the runtime's wasm and the model: from the cache
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
 let sess = null;
-async function session(url) {
+function session(url) {
   if (!sess) {
-    const model = await (await fetch(url)).arrayBuffer();
-    sess = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], logSeverityLevel: 3 });
+    sess = (async () => {
+      const r = await fetch(url); if (!r.ok) throw new Error('OCR model: ' + r.status);
+      const body = /\.gz(\?|$)/.test(url) ? new Response(r.body.pipeThrough(new DecompressionStream('gzip'))) : r;
+      return ort.InferenceSession.create(new Uint8Array(await body.arrayBuffer()), { executionProviders: ['wasm'], logSeverityLevel: 3 });
+    })();
+    sess.catch(() => { sess = null; });
   }
   return sess;
 }
@@ -33,17 +41,31 @@ function reduce(d, T, C) {
   return { idx, conf, t: best, top: Int32Array.from(top.map((q) => q[0])), topp: Float32Array.from(top.map((q) => q[1])) };
 }
 
+function input(it) {
+  const x = new Float32Array(it.x);
+  if ((it.c || 3) === 3) return x;
+  const n = x.length, y = new Float32Array(3 * n); y.set(x, 0); y.set(x, n); y.set(x, 2 * n);
+  return y;
+}
+
+let model = null;
 onmessage = async (e) => {
   const m = e.data;
+  if (m.type === 'init') {
+    model = m.model;
+    session(model).then(() => postMessage({ type: 'ready' }), (err) => postMessage({ type: 'ready', error: String(err && err.message || err) }));
+    return;
+  }
   if (m.type !== 'run') return;
   try {
-    const s = await session(m.model);
-    const name = s.inputNames[0], oname = s.outputNames[0]; const out = [];
+    const s = await session(m.model || model);
+    const name = s.inputNames[0], oname = s.outputNames[0]; const out = []; const tr = [];
     for (const it of m.items) {
-      const r = await s.run({ [name]: new ort.Tensor('float32', new Float32Array(it.x), [1, 3, 48, it.w]) });
+      const r = await s.run({ [name]: new ort.Tensor('float32', input(it), [1, 3, 48, it.w]) });
       const t = r[oname]; const [, T, C] = t.dims;
-      out.push(reduce(t.data, T, C));
+      const o = reduce(t.data, T, C); out.push(o); tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer);
+      if (t.dispose) t.dispose();
     }
-    postMessage({ type: 'done', id: m.id, out });
-  } catch (err) { postMessage({ type: 'done', id: m.id, error: String(err && err.message || err) }); }
+    postMessage({ type: 'done', out }, tr);
+  } catch (err) { postMessage({ type: 'done', error: String(err && err.message || err) }); }
 };

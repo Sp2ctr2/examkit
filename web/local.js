@@ -1,11 +1,14 @@
 /* examkit without a server: the page side.
-   - starts the engine worker (web/worker.js: Python engine in the browser) and a service worker (web/sw.js)
-     that hands the UI's /api/... requests (also <img> and download links) to it;
-   - renders for the engine: lays exam.html out in a hidden frame, lets its line fitting run, and draws the
-     pages with web/painter.js -> PNG page images, line geometry, the PDF (page images, about 300 dpi)
-     and the page JPGs;
+   - starts the engine worker (web/worker.js: Python engine in the browser) as soon as this script runs, and
+     a service worker (web/sw.js) that hands the UI's /api/... requests (also <img> and download links) to
+     it and keeps the app's files cached;
+   - renders for the engine: lays exam.html out in a hidden frame (kept between the renders of a build),
+     lets its line fitting run, and draws the pages with web/painter.js -> page images (PNG), line geometry,
+     the PDF (page images, about 300 dpi) and the page JPGs, encoded by web/imgworker.js meanwhile;
+   - runs the OCR model for the engine on a few cores (web/ocrworker.js);
    - prepares photos before they are stored: iPhone HEIC -> JPEG, very large photos scaled down.
-   window.EKLocal.start() resolves when the engine is ready (a small progress screen meanwhile). */
+   window.EKLocal.start() resolves when the engine is ready (a small progress screen meanwhile); EKLocal.full
+   when it can also do image work (numpy / OpenCV, loaded after that). */
 (function () {
   'use strict';
   const here = new URL('.', location.href).href;
@@ -34,12 +37,22 @@
     };
   }
 
+  const ASSETS = /*EK_ASSETS*/{};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const A = (f) => here + (ASSETS[f] || f);
+  const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+  const cores = navigator.hardwareConcurrency || 4;
+  const lowMem = navigator.deviceMemory && navigator.deviceMemory <= 4;
+
   /* ------------------------------------------------------------ service worker: /api -> engine worker */
   async function serviceWorker() {
     if (!('serviceWorker' in navigator)) throw new Error('이 브라우저는 지원되지 않습니다 (Service Worker 없음)');
     navigator.serviceWorker.onmessage = (e) => {
       const m = e.data;
-      if (m && m.type === 'ek-api' && e.ports[0]) worker.postMessage({ ...m, type: 'api' }, [e.ports[0], ...(m.body ? [m.body] : [])]);
+      if (!m || m.type !== 'ek-api' || !e.ports[0]) return;
+      if (m.method === 'POST' && m.body && /\/run$/.test(m.path.split('?')[0])) {   // a job that reads text: OCR ready meanwhile
+        try { if (/^(auto|layout|ocr)$/.test(JSON.parse(new TextDecoder().decode(m.body)).step)) warm(); } catch (err) { /* */ }
+      }
+      worker.postMessage({ ...m, type: 'api' }, [e.ports[0], ...(m.body ? [m.body] : [])]);
     };
     const reg = await navigator.serviceWorker.register(here + 'sw.js', { scope: here });
     if (!navigator.serviceWorker.controller) {
@@ -53,17 +66,52 @@
     if (!navigator.serviceWorker.controller) { location.reload(); await new Promise(() => {}); }
   }
 
-  /* ------------------------------------------------------------ renders */
-  const until = async (f, ms) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('render timeout'); await new Promise((r) => setTimeout(r, 25)); } };
+  /* ------------------------------------------------------------ renders
+     One frame is kept between the renders of a build: the next render replaces its pages and runs its line
+     fitting again, so fonts and pictures stay loaded (a new frame when the page head changes).  Pages are
+     drawn one after another; their pixels go to a few encoder workers (web/imgworker.js), which make the
+     PNGs (grey, the same pixel values) and JPEGs while the next page is drawn.                          */
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f, ms) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('render timeout'); await sleep(8); } };
   const bytes = (cv, type, q) => new Promise((res, rej) => cv.toBlob((b) => (b ? b.arrayBuffer().then((a) => res(new Uint8Array(a)), rej) : rej(new Error('canvas'))), type, q));
+  const CAN_ENC = typeof CompressionStream !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && 'convertToBlob' in OffscreenCanvas.prototype
+    && typeof createImageBitmap !== 'undefined';
 
-  async function render(req) {
-    painterSrc = painterSrc || await (await fetch(here + 'painter.js')).text();
-    const urls = []; const fu = {};
-    for (const [k, v] of Object.entries(req.files || {})) { const u = URL.createObjectURL(new Blob([v])); urls.push(u); fu[k] = u; }
-    let html = req.html.replace(/ek-file:([^"'\s)]+)/g, (m, k) => fu[k] || m);
-    html = html.replace('</head>', (req.raw ? '<script>window.EK_RAW=1<\/script>' : '') + '<script>' + painterSrc + '<\/script></head>');
-    const [cw, ch] = req.css;
+  let encs = null, encTimer = 0, eid = 0; const ewait = new Map();
+  function encoders() {
+    clearTimeout(encTimer); encTimer = setTimeout(() => { if (encs && !ewait.size) { encs.forEach((w) => w.terminate()); encs = null; } }, 30000);
+    if (encs) return encs;
+    encs = Array.from({ length: Math.max(1, Math.min(mobile || lowMem ? 2 : 4, cores - 1)) }, () => {
+      const w = new Worker(A('imgworker.js')); w.n = 0;
+      w.onmessage = (e) => { w.n--; const r = ewait.get(e.data.id); ewait.delete(e.data.id); if (r) (e.data.error ? r.no(new Error(e.data.error)) : r.ok(e.data)); };
+      w.onerror = (e) => { for (const [id, r] of ewait) if (r.w === w) { ewait.delete(id); r.no(new Error(e.message || 'encoder')); } };
+      return w;
+    });
+    return encs;
+  }
+  function encode(msg, tr) {
+    const E = encoders(); const w = E.reduce((a, b) => (a.n <= b.n ? a : b)); w.n++;
+    return new Promise((ok, no) => { const id = ++eid; ewait.set(id, { ok, no, w }); w.postMessage({ ...msg, id }, tr); });
+  }
+
+  const F = { frame: null, wrap: null, key: '', timer: 0 };
+  const blobs = new Map();                       // file name + content -> blob URL, for the frame's lifetime
+  function fileUrl(k, v) {
+    let h = 0x811c9dc5; for (let i = 0; i < v.length; i++) h = Math.imul(h ^ v[i], 16777619);
+    const key = k + ':' + v.length + ':' + (h >>> 0);
+    let u = blobs.get(key); if (!u) { u = URL.createObjectURL(new Blob([v])); blobs.set(key, u); }
+    return u;
+  }
+  function dropFrame() {
+    clearTimeout(F.timer);
+    if (F.wrap) F.wrap.remove();
+    F.frame = F.wrap = null; F.key = '';
+    for (const u of blobs.values()) URL.revokeObjectURL(u);
+    blobs.clear();
+  }
+  async function newFrame(html, key, cw, ch, raw) {
+    if (F.wrap) F.wrap.remove();
+    html = html.replace('</head>', `<script>window.EK_RAW=${raw ? 1 : 0}<\/script><script>${painterSrc}<\/script></head>`);
     // in the viewport (1 px of it): frames out of view may not be laid out / have their fonts loaded
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;overflow:hidden;pointer-events:none;opacity:0.01';
@@ -71,31 +119,98 @@
     f.style.cssText = `width:${Math.ceil(cw)}px;height:${Math.ceil(ch)}px;border:0;display:block;background:#fff`;
     f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
     wrap.appendChild(f); document.body.appendChild(wrap);
-    const u = URL.createObjectURL(new Blob([html], { type: 'text/html' })); urls.push(u);
+    Object.assign(F, { frame: f, wrap, key });
+    const u = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    try { await new Promise((res, rej) => { f.onload = res; f.onerror = () => rej(new Error('frame')); f.src = u; }); }
+    finally { URL.revokeObjectURL(u); }
+    await until(() => f.contentDocument.body && f.contentDocument.body.dataset.ready, 90000);
+    return f.contentDocument;
+  }
+  // the same head (styles, fonts): put the new pages into the frame and run its line fitting again
+  async function reuseFrame(body, raw) {
+    const win = F.frame.contentWindow, doc = F.frame.contentDocument;
+    const s = body.lastIndexOf('<script>'), e = body.lastIndexOf('</script>');
+    if (s < 0 || e < s) return null;
+    win.EK_RAW = raw ? 1 : 0;
+    delete doc.body.dataset.ready;
+    doc.body.innerHTML = body.slice(0, s);
+    doc.body.getBoundingClientRect();              // laid out now: fonts for new characters start loading
+    const sc = doc.createElement('script'); sc.textContent = body.slice(s + 8, e); doc.body.appendChild(sc);
+    await until(() => doc.body.dataset.ready, 90000);
+    return doc.fonts.status === 'loaded' ? doc : null;
+  }
+
+  const stats = [];                              // the last renders' times (ms), for measurements
+  async function render(req) {
+    const T = { t0: performance.now(), pages: 0, reused: false }; const lap = (k) => { T[k] = Math.round(performance.now() - T.t0); };
+    const acc = (k, t) => { T[k] = Math.round((T[k] || 0) + performance.now() - t); };
+    painterSrc = painterSrc || await (await fetch(A('painter.js'))).text();
+    clearTimeout(F.timer);
+    const [cw, ch] = req.css;
+    const b0 = req.html.indexOf('<body>');
+    const key = `${Math.ceil(cw)}x${Math.ceil(ch)}|` + req.html.slice(0, b0);   // pictures are in the body
+    const reuse = F.frame && F.key === key && b0 > 0 && !window.EK_NOREUSE;
+    if (!reuse) dropFrame();
+    const fu = {};
+    for (const [k, v] of Object.entries(req.files || {})) fu[k] = fileUrl(k, v);
+    const html = req.html.replace(/ek-file:([^"'\s)]+)/g, (m, k) => fu[k] || m);
+    let doc = null;
     try {
-      await new Promise((res, rej) => { f.onload = res; f.onerror = () => rej(new Error('frame')); f.src = u; });
-      const win = f.contentWindow, doc = f.contentDocument;
-      await until(() => doc.body && doc.body.dataset.ready, 90000);
+      doc = reuse ? await reuseFrame(html.slice(html.indexOf('<body>') + 6), req.raw) : null;
+      T.reused = !!doc;
+      if (!doc) doc = await newFrame(html, key, cw, ch, req.raw);
+    } catch (err) { dropFrame(); throw err; }    // (a frame that did not finish is not used again)
+    lap('laid');
+    try {
+      const win = doc.defaultView;
       await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
       const P = win.EKPaint, secs = [...doc.querySelectorAll('section.page')];
-      const pages = [];
-      for (const s of secs) { const cv = P.paint(s, req.dsf, 1); pages.push(await bytes(cv, 'image/png')); cv.width = cv.height = 0; }
-      const json = JSON.stringify(req.raw ? P.chars(req.dsf) : P.boxes(req.dsf));
-      let pdf = null, jpgs = null;
+      const enc = CAN_ENC && !window.EK_NOENC;
+      const n = secs.length, pages = new Array(n);
+      let pdf = null, jpgs = null, imgs = null, sP = 1, sJ = 1;
       if (req.pdf) {
-        const [pw, ph] = req.paper; const W = cw * req.dsf, H = ch * req.dsf;
-        const sP = Math.min(1.5, Math.sqrt(16e6 / (W * H)));          // ~300 dpi, under phone canvas limits
-        const sJ = (pw / 25.4 * 100) / W;                               // page JPGs at 100 dpi (as pdf2img)
-        const imgs = []; jpgs = [];
-        for (const s of secs) {
-          let cv = P.paint(s, req.dsf, sP); imgs.push({ jpeg: await bytes(cv, 'image/jpeg', 0.92), w: cv.width, h: cv.height }); cv.width = cv.height = 0;
-          cv = P.paint(s, req.dsf, sJ); jpgs.push(await bytes(cv, 'image/jpeg', 0.8)); cv.width = cv.height = 0;
-        }
-        pdf = makePdf(imgs, pw, ph, req.title);
+        const [pw] = req.paper; const W = cw * req.dsf, H = ch * req.dsf;
+        sP = Math.min(1.5, Math.sqrt(16e6 / (W * H)));           // ~300 dpi, under phone canvas limits
+        sJ = (pw / 25.4 * 100) / W;                               // page JPGs at 100 dpi (as pdf2img)
+        imgs = new Array(n); jpgs = new Array(n);
       }
+      let t1 = performance.now(); const json = JSON.stringify(req.raw ? P.chars(req.dsf) : P.boxes(req.dsf)); acc('json', t1);
+      t1 = performance.now(); if (P.prepare) P.prepare(secs); acc('prep', t1);   // one layout for all pages
+      const live = new Set(), lim = enc ? encoders().length + (mobile || lowMem ? 0 : 1) : 0;   // pages' pixels in flight
+      const add = (p) => { live.add(p); p.then(() => live.delete(p), () => live.delete(p)); };
+      for (let i = 0; i < n; i++) {
+        t1 = performance.now(); const cv = P.paint(secs[i], req.dsf, 1); acc('paint', t1);
+        if (enc) {
+          const r = secs[i].getBoundingClientRect();
+          const jw = req.pdf ? [Math.round(r.width * req.dsf * sJ), Math.round(r.height * req.dsf * sJ)] : null;
+          t1 = performance.now(); const im = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height); acc('read', t1);
+          add(encode({ kind: 'png', w: cv.width, h: cv.height, px: im.data.buffer, jpg: jw }, [im.data.buffer]).then((o) => { pages[i] = o.png; if (jw) jpgs[i] = o.jpg; }));
+        } else pages[i] = await bytes(cv, 'image/png');
+        cv.width = cv.height = 0;
+        if (req.pdf) {
+          t1 = performance.now(); let c2 = P.paint(secs[i], req.dsf, sP); acc('paint', t1);
+          if (enc) {
+            t1 = performance.now(); const bm = await createImageBitmap(c2); acc('read', t1);
+            add(encode({ kind: 'jpeg', w: c2.width, h: c2.height, bm, q: 0.92 }, [bm]).then((o) => { imgs[i] = o; }));
+          } else {
+            imgs[i] = { jpeg: await bytes(c2, 'image/jpeg', 0.92), w: c2.width, h: c2.height }; c2.width = c2.height = 0;
+            c2 = P.paint(secs[i], req.dsf, sJ); jpgs[i] = await bytes(c2, 'image/jpeg', 0.8);
+          }
+          c2.width = c2.height = 0;
+        }
+        t1 = performance.now(); while (live.size > lim) await Promise.race(live); acc('wait', t1);   // a few pages' pixels at a time
+      }
+      lap('drawn');
+      if (P.release) P.release();
+      while (live.size) await Promise.race(live);
+      if (req.pdf) pdf = makePdf(imgs, req.paper[0], req.paper[1], req.title);
+      lap('done'); T.pages = n; T.raw = !!req.raw; T.pdf = !!req.pdf; delete T.t0;
+      stats.push(T); if (stats.length > 50) stats.shift();
       return { pages, json, pdf, jpgs };
-    } finally {
-      wrap.remove(); urls.forEach((x) => URL.revokeObjectURL(x));
+    } catch (err) { dropFrame(); throw err; }
+    finally {
+      // the frame is kept for the next render of this build; a phone lets it go after the last one
+      if (F.frame) F.timer = setTimeout(dropFrame, req.pdf && (mobile || lowMem) ? 0 : mobile ? 15000 : 60000);
     }
   }
 
@@ -126,49 +241,73 @@
     return out;
   }
 
-  /* ------------------------------------------------------------ OCR: several model runners in parallel */
-  let pool = null, oid = 0; const owait = new Map();
-  // phones / tablets: one model worker (memory: the engine itself may already hold several hundred MB)
-  const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
-  let poolMax = MOBILE ? 1 : Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
-  if (navigator.deviceMemory && navigator.deviceMemory <= 4) poolMax = Math.min(poolMax, 2);
-  let idleTimer = 0;
-  function dropPool() { if (pool) pool.forEach((w) => w.terminate()); pool = null; }
+  /* ------------------------------------------------------------ OCR: several model runners in parallel
+     (web/ocrworker.js, one core each; fewer on phones, for memory).  All requests share one queue, widest
+     line first, and a runner takes the next line as soon as it is free.  Runners start when a job that
+     reads text starts (they load the model meanwhile) and stop after a while without work.             */
+  // phones: one runner — the engine itself may already hold several hundred MB (iPhone: out of memory with 2)
+  const OCR_N = Math.max(1, Math.min(mobile ? 1 : lowMem ? 2 : 6, cores - 1));
+  // the model, compressed where the runners can unpack it (8 instead of 13 MB to download)
+  const MODEL = typeof DecompressionStream !== 'undefined' && ASSETS['model/rec.onnx.gz'] ? A('model/rec.onnx.gz') : A('model/rec.onnx');
+  let pool = null, poolTimer = 0, poolReady = null; const queue = [];
   function ocrPool() {
+    clearTimeout(poolTimer);
     if (pool) return pool;
-    const n = poolMax;
-    pool = Array.from({ length: n }, () => {
-      const w = new Worker(here + 'ocrworker.js', { type: 'module' });
-      w.onmessage = (e) => { const r = owait.get(e.data.id); owait.delete(e.data.id); if (r) (e.data.error ? r.no(new Error(e.data.error)) : r.ok(e.data.out)); };
-      w.onerror = (e) => { for (const [id, r] of owait) if (r.w === w) { owait.delete(id); r.no(new Error(e.message || 'OCR')); } };
+    const ups = [];
+    pool = Array.from({ length: OCR_N }, () => {
+      const w = new Worker(A('ocrworker.js'), { type: 'module' }); w.job = null;
+      ups.push(new Promise((res) => { w.up = res; }));
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'ready') { w.up(m.error || null); return; }
+        const j = w.job; w.job = null;
+        if (j && m.error && /memory|backend|abort/i.test(m.error) && pool && pool.some((x) => x !== w && !x.dead)) {
+          w.dead = true; w.terminate(); queue.unshift(j);       // out of memory: fewer runners, the line goes on
+        } else if (j) (m.error ? j.no(new Error(m.error)) : j.ok(m.out[0]));
+        pump();
+      };
+      w.onerror = (e) => {                     // a runner that stopped: its line goes to another one
+        const j = w.job; w.job = null; w.dead = true; w.up(e.message || 'OCR');
+        if (j) { if (pool && pool.some((x) => !x.dead)) queue.unshift(j); else j.no(new Error('OCR 모델을 실행하지 못했습니다' + (e.message ? ': ' + e.message : ''))); }
+        pump();
+      };
+      w.postMessage({ type: 'init', model: MODEL });
       return w;
     });
+    poolReady = Promise.all(ups);
     return pool;
   }
-  // lines [{x: ArrayBuffer float32 [1,3,48,w], w}] -> per line the reduced model output, in order
-  // the model workers are let go after 25 s without work: their memory goes back to the engine
-  async function infer(items) {
-    clearTimeout(idleTimer);
-    try {
-      return await infer1(items);
-    } catch (e) {
-      if (!/memory|backend|abort/i.test(String(e && e.message))) throw e;
-      dropPool(); poolMax = 1;                                   // out of memory: one worker, try again
-      await new Promise((r) => setTimeout(r, 300));
-      return await infer1(items);
-    } finally { clearTimeout(idleTimer); idleTimer = setTimeout(dropPool, 25000); }
+  function pump() {
+    const P = ocrPool();
+    for (const w of P) {
+      if (w.job || w.dead || !queue.length) continue;
+      const j = queue.shift(); w.job = j;
+      const x = j.it.x.slice(0);               // a copy: the line can go to another runner if this one stops
+      w.postMessage({ type: 'run', items: [{ ...j.it, x }] }, [x]);
+    }
+    if (!queue.length && P.every((w) => !w.job)) {
+      clearTimeout(poolTimer);
+      poolTimer = setTimeout(() => { if (pool && !queue.length && pool.every((w) => !w.job)) { pool.forEach((w) => w.terminate()); pool = null; } }, mobile ? 20000 : 90000);
+    }
+    if (P.every((w) => w.dead)) { pool = null; while (queue.length) queue.shift().no(new Error('OCR 모델을 실행하지 못했습니다')); }
   }
-  async function infer1(items) {
-    const P = ocrPool(); const parts = P.map(() => ({ idx: [], cost: 0 }));
-    items.map((_, i) => i).sort((a, b) => items[b].w - items[a].w).forEach((i) => {
-      const p = parts.reduce((a, b) => (a.cost <= b.cost ? a : b)); p.idx.push(i); p.cost += items[i].w;
-    });
-    const res = new Array(items.length);
-    await Promise.all(parts.map((p, k) => (p.idx.length ? new Promise((ok, no) => {
-      const id = ++oid; owait.set(id, { ok, no, w: P[k] });
-      P[k].postMessage({ type: 'run', id, model: here + 'model/rec.onnx', items: p.idx.map((i) => items[i]) });   // copied: kept for a retry
-    }).then((out) => p.idx.forEach((i, j) => { res[i] = out[j]; })) : null)));
-    return res;
+  // lines [{x: ArrayBuffer float32 [1,c,48,w], w, c}] -> per line the reduced model output, in order
+  function infer(items) {
+    const ps = items.map((it) => new Promise((ok, no) => queue.push({ it, ok, no })));
+    queue.sort((a, b) => b.it.w - a.it.w);
+    pump();
+    return Promise.all(ps);
+  }
+  function warm() { ocrPool(); return poolReady; }
+
+  // in idle time, after the engine is complete: the OCR runtime and model into the cache (not on data saver)
+  let fetched = null;
+  function prefetchOcr() {
+    if (fetched || (navigator.connection && navigator.connection.saveData)) return fetched;
+    const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+    fetched = import(A('cache.js')).then((c) => Promise.all([ORT + 'ort.wasm.min.mjs', ORT + 'ort-wasm-simd-threaded.mjs', ORT + 'ort-wasm-simd-threaded.wasm', MODEL]
+      .map((u) => c.prefetch(u, { priority: 'low' })))).catch(() => { fetched = null; });
+    return fetched;
   }
 
   /* ------------------------------------------------------------ photos */
@@ -187,48 +326,65 @@
     const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close && bmp.close();
     const b = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.92));
+    cv.width = cv.height = 0;
     return new File([b], f.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
   }
 
-  /* ------------------------------------------------------------ start */
+  /* ------------------------------------------------------------ start
+     The engine worker starts as soon as this script runs (before the page is built), the service worker
+     meanwhile; start() shows the progress screen and resolves when both are ready.                     */
+  let booted = null, engineUp = null, ui = null, last = null, fullDone, fullFail;
+  const full = new Promise((res, rej) => { fullDone = res; fullFail = rej; }); const timing = {};
+  full.catch(() => {});
+  function boot() {
+    if (booted) return booted;
+    worker = new Worker(A('worker.js'), { type: 'module' });
+    engineUp = new Promise((res, rej) => {
+      worker.onmessage = async (e) => {
+        const m = e.data;
+        if (m.type === 'progress') { last = m; if (ui) ui.set(m.text, m.pct); }
+        else if (m.type === 'ready') { Object.assign(timing, m.timing); res(); }
+        else if (m.type === 'full') {
+          if (m.error) fullFail(new Error(m.error)); else { Object.assign(timing, m.timing); fullDone(); setTimeout(prefetchOcr, 3000); }
+        }
+        else if (m.type === 'failed') rej(new Error(m.error));
+        else if (m.type === 'infer') {
+          infer(m.items).then((out) => {
+            const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer));
+            worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
+          }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
+        }
+        else if (m.type === 'render') {
+          try {
+            const r = await render(m.req);
+            const tr = [...r.pages.map((b) => b.buffer), ...(r.pdf ? [r.pdf.buffer] : []), ...(r.jpgs || []).map((b) => b.buffer)];
+            worker.postMessage({ type: 'rendered', id: m.id, result: r }, tr);
+          } catch (err) { worker.postMessage({ type: 'rendered', id: m.id, error: String(err && err.message || err) }); }
+        }
+      };
+      worker.onerror = (e) => rej(new Error(e.message || '엔진을 시작하지 못했습니다'));
+    });
+    engineUp.catch(() => {});
+    worker.postMessage({ type: 'init', base: here, assets: ASSETS });
+    booted = Promise.all([serviceWorker(), engineUp]);
+    booted.catch(() => {});
+    return booted;
+  }
+  try { boot(); } catch (e) { /* start() reports it */ }
+
   let started = null;
   function start() {
     if (started) return started;
-    const ui = splash();
+    ui = splash(); if (last) ui.set(last.text, last.pct);
     started = (async () => {
       try {
-        worker = new Worker(here + 'worker.js', { type: 'module' });
-        const ready = new Promise((res, rej) => {
-          worker.onmessage = async (e) => {
-            const m = e.data;
-            if (m.type === 'progress') ui.set(m.text, m.pct);
-            else if (m.type === 'ready') res();
-            else if (m.type === 'failed') rej(new Error(m.error));
-            else if (m.type === 'infer') {
-              infer(m.items).then((out) => {
-                const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer));
-                worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
-              }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
-            }
-            else if (m.type === 'render') {
-              try {
-                const r = await render(m.req);
-                const tr = [...r.pages.map((b) => b.buffer), ...(r.pdf ? [r.pdf.buffer] : []), ...(r.jpgs || []).map((b) => b.buffer)];
-                worker.postMessage({ type: 'rendered', id: m.id, result: r }, tr);
-              } catch (err) { worker.postMessage({ type: 'rendered', id: m.id, error: String(err && err.message || err) }); }
-            }
-          };
-          worker.onerror = (e) => rej(new Error(e.message || '엔진을 시작하지 못했습니다'));
-        });
-        await serviceWorker();
-        worker.postMessage({ type: 'init', base: here });
-        await ready;
+        await boot();
         try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* */ }
-        ui.done();
+        ui.done(); ui = null;
       } catch (e) { ui.fail('시작하지 못했습니다: ' + (e && e.message || e)); throw e; }
     })();
     return started;
   }
 
-  window.EKLocal = { start, prepareFile, render, makePdf };
+  window.EKLocal = { start, prepareFile, render, makePdf, warm, full, stats, timing };
 })();

@@ -98,21 +98,8 @@
     ctx.restore();
   }
 
-  /* paint section `sec` -> canvas of round(width*dsf*scale) x round(height*dsf*scale) device pixels */
-  P.paint = function (sec, dsf, scale) {
-    scale = scale || 1;
-    const R0 = sec.getBoundingClientRect();
-    const k = dsf * scale;
-    const cv = document.createElement('canvas');
-    cv.width = Math.round(R0.width * k);
-    cv.height = Math.round(R0.height * k);
-    const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-    // everything below is in viewport CSS px; one transform maps it to the canvas
-    ctx.setTransform(k, 0, 0, k, -R0.left * k, -R0.top * k);
-    const zc = new Map(), sc = new Map();
-
-    // 1. read every glyph position first (no probes in the page yet), then the baselines
+  // glyph positions of a section, read before any probe is in the page
+  function readText(sec) {
     const textEls = new Set(); const runs = [];
     const tw = document.createTreeWalker(sec, NodeFilter.SHOW_TEXT);
     for (let n = tw.nextNode(); n; n = tw.nextNode()) {
@@ -131,7 +118,40 @@
       }
       if (chars.length) { runs.push({ n, el, chars }); textEls.add(el); }
     }
-    const BL = baselines(textEls);
+    return { runs, textEls };
+  }
+
+  /* prepare(sections): read the glyph positions and baselines of all these pages at once (the baseline
+     probes go in and out once, so the page is laid out once, not again before every page); paint() then
+     only draws.  release() forgets them (call it before the page changes). */
+  let prepared = null;
+  P.prepare = function (secs) {
+    const d = secs.map(readText);
+    const all = new Set(); d.forEach((x) => x.textEls.forEach((el) => all.add(el)));
+    const BL = baselines(all);
+    prepared = new Map(secs.map((s, i) => [s, { runs: d[i].runs, BL }]));
+  };
+  P.release = function () { prepared = null; };
+
+  /* paint section `sec` -> canvas of round(width*dsf*scale) x round(height*dsf*scale) device pixels */
+  P.paint = function (sec, dsf, scale) {
+    scale = scale || 1;
+    const R0 = sec.getBoundingClientRect();
+    const k = dsf * scale;
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(R0.width * k);
+    cv.height = Math.round(R0.height * k);
+    const ctx = cv.getContext('2d');
+    if (!ctx) throw new Error('메모리가 부족해 쪽 그림을 만들지 못했습니다 — 다른 탭이나 앱을 닫고 다시 시도하세요');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    // everything below is in viewport CSS px; one transform maps it to the canvas
+    ctx.setTransform(k, 0, 0, k, -R0.left * k, -R0.top * k);
+    const zc = new Map(), sc = new Map();
+
+    // 1. every glyph position and baseline (read by prepare() for all pages at once, else here)
+    let pre = prepared && prepared.get(sec);
+    if (!pre) { const d = readText(sec); pre = { runs: d.runs, BL: baselines(d.textEls) }; }
+    const runs = pre.runs, BL = pre.BL;
     const textByNode = new Map(runs.map((r) => [r.n, r]));
 
     // underline: declared on an element, drawn under all of its text

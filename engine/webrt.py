@@ -148,16 +148,35 @@ def _restore(d, snap):
         os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(b)
 
 
-async def _read_pending():
+def _line_input(x):
+    """a line's model input as sent to the page: a grey line (its three channels the same, as ppocr makes
+    them) as one channel, which the runner gives the model three times -> (flat float32, channels)"""
     import numpy as np
-    items = list(_ekweb.PENDING.items()); _ekweb.PENDING.clear()
-    for i in range(0, len(items), 64):
-        part = items[i:i + 64]
-        res = await js.ekInfer(to_js([memoryview(x.ravel().view(np.uint8)) for _, x in part]), to_js([int(x.shape[3]) for _, x in part]))
-        b = lambda v: bytes(v.to_py())
+    x = np.ascontiguousarray(x, np.float32)
+    if x.shape[1] == 3 and np.array_equal(x[0, 0], x[0, 1]) and np.array_equal(x[0, 0], x[0, 2]): return x[0, 0].ravel(), 1
+    return x.ravel(), int(x.shape[1])
+
+
+async def _read_pending():
+    """the lines a step asked for -> the page's OCR runners (web/local.js), widest first, a few chunks at a
+    time so the runners never wait between chunks"""
+    import numpy as np
+    items = sorted(_ekweb.PENDING.items(), key=lambda kv: -kv[1].shape[3]); _ekweb.PENDING.clear()
+    b = lambda v: v.to_bytes()
+
+    async def chunk(part):
+        xs = [_line_input(x) for _, x in part]
+        res = await js.ekInfer(to_js([memoryview(a.view(np.uint8)) for a, _ in xs]), to_js([int(x.shape[3]) for _, x in part]),
+                               to_js([c for _, c in xs]))
         for (k, _), r in zip(part, res):
             _ekweb.CACHE[k] = (np.frombuffer(b(r.idx), np.int32).copy(), np.frombuffer(b(r.conf), np.float32).copy(),
                                int(r.t), np.frombuffer(b(r.top), np.int32).copy(), np.frombuffer(b(r.topp), np.float32).copy())
+
+    room = asyncio.Semaphore(3)                            # lines in flight: about 3 x 64 (memory)
+
+    async def held(part):
+        async with room: await chunk(part)
+    await asyncio.gather(*(held(items[i:i + 64]) for i in range(0, len(items), 64)))
     if len(_ekweb.CACHE) > 6000:                           # keep the cache bounded (an exam reads a few hundred lines)
         for k in list(_ekweb.CACHE)[:3000]: del _ekweb.CACHE[k]
 
@@ -193,7 +212,7 @@ async def render(d, mode='render', pdf=None, nums=''):
     req = dict(html=html, raw=mode == 'raw', dsf=G['dsf'], css=G['css'], paper=G['paper'], files=files, pdf=bool(pdf),
                title=cfg.get('title') or 'exam')
     res = await js.ekRender(_jsobj(req))
-    B = lambda v: bytes(v.to_py())
+    B = lambda v: v.to_bytes()
     pages = [B(p) for p in res.pages]
     if mode == 'raw':
         for i, b in enumerate(pages): open(d + f'/r{i + 1}.png', 'wb').write(b)

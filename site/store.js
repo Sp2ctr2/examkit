@@ -14,6 +14,23 @@ const MARK = /\/scan\/wc?\d+_raw\.png$/;
 const rq = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const done = (tx) => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
 
+// what load() needs from IndexedDB: the index and every small file (read while Python starts)
+export async function preload() {
+  const r = indexedDB.open('examkit', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('data'); r.result.createObjectStore('idx'); };
+  const db = await rq(r);
+  const st = db.transaction('idx').objectStore('idx');
+  const [keys, vals] = await Promise.all([rq(st.getAllKeys()), rq(st.getAll())]);
+  const want = keys.filter((p, i) => vals[i].size > 0 && vals[i].size <= SMALL);
+  const small = new Map();
+  if (want.length) {
+    const ds = db.transaction('data').objectStore('data');
+    const got = await Promise.all(want.map((p) => rq(ds.get(p))));
+    want.forEach((p, i) => { if (got[i]) small.set(p, got[i]); });
+  }
+  return { db, keys, vals, small };
+}
+
 export function createStore(FS, root = '/work') {
   let db = null;
   const idx = new Map();         // path -> {size, mtime} as saved (size -1: marker, no content)
@@ -33,24 +50,16 @@ export function createStore(FS, root = '/work') {
     return out;
   }
 
-  async function open() {
-    const r = indexedDB.open('examkit', 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('data'); r.result.createObjectStore('idx'); };
-    db = await rq(r);
-  }
-
-  async function load() {
-    await open(); FS.mkdirTree(root);
-    const st = db.transaction('idx').objectStore('idx');
-    const [keys, vals] = await Promise.all([rq(st.getAllKeys()), rq(st.getAll())]);
-    const small = [];
-    keys.forEach((p, i) => {
-      const v = vals[i]; idx.set(p, v);
+  // pre: preload()'s reading, started before the file system was there
+  async function load(pre) {
+    const r = await (pre || preload());
+    db = r.db; FS.mkdirTree(root);
+    r.keys.forEach((p, i) => {
+      const v = r.vals[i]; idx.set(p, v);
       if (v.size === -1 || v.size === 0) put(p, new Uint8Array(0), v.mtime);
-      else if (v.size <= SMALL) small.push(p);
+      else if (v.size <= SMALL) { const d = r.small.get(p); if (d) put(p, d instanceof Uint8Array ? d : new Uint8Array(d), v.mtime); }
       else { put(p, new Uint8Array(0), v.mtime); stubs.set(p, v); }
     });
-    await readInto(small);
   }
 
   async function readInto(paths) {
