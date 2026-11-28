@@ -20,7 +20,6 @@ ANCHOR = G.CFG.get('anchor', G.ANCHOR)
 PW, PH = G.PW, G.SH
 manual = json.load(open(E + '/corners.json')) if os.path.exists(E + '/corners.json') else {}
 os.makedirs(E + '/scan', exist_ok=True)
-only = [int(a) for a in sys.argv[1:]]
 
 
 def sources():
@@ -41,8 +40,17 @@ def sources():
 
 
 def normalise(g):
-    bg = cv2.GaussianBlur(cv2.dilate(g, np.ones((25, 25), np.uint8)), (0, 0), 15)
+    bg = __import__('morph').gauss8(cv2.dilate(g, np.ones((25, 25), np.uint8)), 15)   # == cv2.GaussianBlur(.., (0, 0), 15)
+    if __import__('morph').WEB:        # the same per-pixel formula, looked up for every (grey, background) pair
+        return _NORM_LUT()[g, bg]
     return np.clip(g.astype(float) / np.maximum(bg, 1) * 255, 0, 255).astype(np.uint8)
+
+
+def _NORM_LUT(_c=[]):
+    if not _c:
+        v = np.arange(256, dtype=np.uint8)
+        _c.append(np.clip(v.astype(float)[:, None] / np.maximum(v, 1)[None, :] * 255, 0, 255).astype(np.uint8))
+    return _c[0]
 
 
 def ink_levels(w):
@@ -304,22 +312,25 @@ def coons(C, hmask, vmask, rect, straight_ok=False, pad=80):
         return np.array([x, y])
     TL = inter(T, L, *c[0]); TR = inter(T, R, *c[1]); BR = inter(B, R, *c[2]); BL = inter(B, L, *c[3])
     BW, BH = X1 - OX, Y1 - OY
-    P = lambda q: np.array(q)[:, None]
     Hi = np.linalg.inv(Hm)
     mx = np.empty((PH, PW), np.float32); my = np.empty((PH, PW), np.float32)
-    # the same float64 maths in bands of rows: ~25 MB at a time instead of ~1 GB for the whole page
-    # (a 512 MB server could not straighten a phone photo)
-    xs = np.arange(PW, dtype=float)
+    # the edge curves depend on x only (top, bottom) or y only (left, right): evaluated once per column /
+    # row and broadcast; every pixel gets the same float64 operations in the same order as a per-pixel
+    # evaluation.  Bands of rows: ~25 MB at a time (a 512 MB server could not straighten a phone photo)
+    u = (np.arange(PW, dtype=float) - OX) / BW
+    tx = TL[0] + u * (TR[0] - TL[0]); ty = T(tx)
+    bx = BL[0] + u * (BR[0] - BL[0]); by = B(bx)
+    u1 = 1 - u
     for r0 in range(0, PH, 192):
         r1 = min(PH, r0 + 192)
-        xx, yy = np.meshgrid(xs, np.arange(r0, r1, dtype=float))
-        u = ((xx - OX) / BW).ravel(); w = ((yy - OY) / BH).ravel()
-        tx = TL[0] + u * (TR[0] - TL[0]); Tp = np.stack([tx, T(tx)])
-        bx = BL[0] + u * (BR[0] - BL[0]); Bp = np.stack([bx, B(bx)])
-        ly = TL[1] + w * (BL[1] - TL[1]); Lp = np.stack([L(ly), ly])
-        ry = TR[1] + w * (BR[1] - TR[1]); Rp = np.stack([R(ry), ry])
-        S = (1 - w) * Tp + w * Bp + (1 - u) * Lp + u * Rp - ((1 - u) * (1 - w) * P(TL) + u * (1 - w) * P(TR) + (1 - u) * w * P(BL) + u * w * P(BR))
-        src = cv2.perspectiveTransform(S.T.reshape(-1, 1, 2).astype(np.float64), Hi).reshape(-1, 2)
+        w = ((np.arange(r0, r1, dtype=float) - OY) / BH)[:, None]; w1 = 1 - w
+        ly = TL[1] + w * (BL[1] - TL[1]); lx = L(ly.ravel())[:, None]
+        ry = TR[1] + w * (BR[1] - TR[1]); rx = R(ry.ravel())[:, None]
+        k00, k10, k01, k11 = u1 * w1, u * w1, u1 * w, u * w
+        S = np.empty((r1 - r0, PW, 2))
+        S[..., 0] = w1 * tx + w * bx + u1 * lx + u * rx - (k00 * TL[0] + k10 * TR[0] + k01 * BL[0] + k11 * BR[0])
+        S[..., 1] = w1 * ty + w * by + u1 * ly + u * ry - (k00 * TL[1] + k10 * TR[1] + k01 * BL[1] + k11 * BR[1])
+        src = cv2.perspectiveTransform(S.reshape(-1, 1, 2), Hi).reshape(-1, 2)
         mx[r0:r1] = src[:, 0].reshape(r1 - r0, PW); my[r0:r1] = src[:, 1].reshape(r1 - r0, PW)
     Q = cv2.perspectiveTransform(np.float64([TL, TR, BR, BL]).reshape(-1, 1, 2), Hi).reshape(-1, 2)
     return mx, my, Q
@@ -403,6 +414,7 @@ def page(n, path):
 
 if __name__ == '__main__':
     import par
+    only = [int(a) for a in sys.argv[1:]]
     jobs = [(n, path) for n, path in enumerate(sources(), 1) if not only or n in only]
     FAILED = []
     # pages in parallel processes (a photo page needs ~1.2 GB while it is straightened: at most 3 at once)

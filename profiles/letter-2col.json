@@ -1,5 +1,6 @@
 {
   "extends": "letter-1col",
+  "label": "US Letter 2단",
   "desc": "US Letter 2단, 가운데 세로 구분선, 하단 가운데 쪽번호",
   "columns": 2, "divx": 990, "divider_bw": 2.5
 }

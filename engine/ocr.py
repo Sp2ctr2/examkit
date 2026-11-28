@@ -61,8 +61,8 @@ def clean_ink(n):
 
 
 def _clean_ink(n):
-    g = cv2.imread(E + f'/scan/w{n}.png', 0).copy()
-    col = cv2.imread(E + f'/scan/wc{n}.png')
+    g = __import__('memo').imread(E + f'/scan/w{n}.png').copy()
+    col = cv2.imread(E + f'/scan/wc{n}.png') if SAT < 256 else None      # pen colour filter off: colour not needed
     for (a, b, c, d) in MASKS.get(n, []): g[int(b):int(d), int(a):int(c)] = 255
     if os.environ.get('OCR_RAW'): return g
     ink = (g < 200).astype(np.uint8)
@@ -225,44 +225,65 @@ def drop_edge_fragments(b):
 
 def pp_lines(bands):
     """PP-OCRv5 per band: text + per-character x/confidence; isolated stray marks at the line ends
-    (pencil ticks, X, O, slashes) are cut off where a gap is much wider than the line's normal gaps"""
+    (pencil ticks, X, O, slashes) are cut off where a gap is much wider than the line's normal gaps.
+    Browser: a line read with every model answer known is remembered by its image, so the next model
+    round does not work it out again (the result depends on the band and the settings only)"""
     import ppocr
     res = []
-    for b in bands:
-        b = drop_edge_fragments(b)
-        cols = np.where((b < 140).sum(0) > 0)[0]
-        if len(cols):                                   # recognise only the inked extent (wide blanks confuse CTC)
-            b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
-        pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
-        text, conf, ch = ppocr.recognise(pad)
-        lat = sum(c.isascii() and c.isalpha() for c in text); han = sum('가' <= c <= '힣' for c in text)
-        if STRETCH > 1 and lat >= 6 and lat > 2 * han:      # Latin line: CTC merges doubled letters (tell -> tel)
-            p2 = cv2.resize(pad, None, fx=STRETCH, fy=1, interpolation=cv2.INTER_CUBIC)
-            t2, c2, ch2 = ppocr.recognise(p2)
-            if t2.strip(): text, conf, ch = t2, c2, [(x / STRETCH, c_, p_) for x, c_, p_ in ch2]
-        ch = [(x - 10, c, p) for x, c, p in ch]
-        if CIRCLED: ch = circled_marks(b, ch)
-        if PUNCT: ch = punct_marks(b, ch)
-        vis = [q for q in ch if q[1].strip()]
-        if len(vis) >= 4:
-            xs = [q[0] for q in vis]; gaps = np.diff(xs); mg = float(np.median(gaps)) if len(gaps) else 0
-            def stray(i, nb):        # char i is a lone mark separated from its neighbour nb by a wide gap
-                return vis[i][1] in JUNK and abs(vis[i][0] - vis[nb][0]) > 2.2 * mg
-            while len(vis) > 3 and stray(-1, -2): vis.pop()
-            while len(vis) > 3 and stray(0, 1) and not re.match(r'[\d(\[]', vis[0][1]): vis.pop(0)
-            lo, hi = vis[0][0], vis[-1][0]
-            text = ''.join(c for x, c, p in ch if lo <= x <= hi)
-            conf = float(np.mean([p for *_, p in vis]))
-        text = re.sub(r'\s+', ' ', text).strip()
-        text = strip_tails(text)
-        if RESPACE and len(vis) >= 4 and sum('가' <= c <= '힣' for c in text) > 0.5 * len(text.replace(' ', '')):
-            text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
-        text = strip_tails(text)
-        if PUNCT: text = tail_period(b, [q for q in ch if q[1].strip()], text)
-        if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
-            text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
-        res.append(text); CONF.append(conf * 100)
+    for b0 in bands:
+        if ppocr.WEB:
+            import hashlib, _ekweb
+            L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
+            g_ = np.ascontiguousarray(b0)
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE)).encode()).hexdigest()
+            if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); continue
+            m0 = ppocr.misses()
+        text, conf = _pp_line(b0, ppocr)
+        res.append(text); CONF.append(conf)
+        if ppocr.WEB and ppocr.misses() == m0:
+            if len(L_) > 20000: L_.clear()
+            L_[lk] = (text, conf)
     return res
+
+
+def _pp_line(b, ppocr):
+    """one band -> (text, confidence %)"""
+    b = drop_edge_fragments(b)
+    cols = np.where((b < 140).sum(0) > 0)[0]
+    if len(cols):                                   # recognise only the inked extent (wide blanks confuse CTC)
+        b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
+    pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
+    m0 = ppocr.misses()
+    text, conf, ch = ppocr.recognise(pad)
+    if ppocr.misses() > m0: return '', 0.0            # browser: not read yet, everything below depends on it (next round)
+    lat = sum(c.isascii() and c.isalpha() for c in text); han = sum('가' <= c <= '힣' for c in text)
+    if STRETCH > 1 and lat >= 6 and lat > 2 * han:      # Latin line: CTC merges doubled letters (tell -> tel)
+        p2 = cv2.resize(pad, None, fx=STRETCH, fy=1, interpolation=cv2.INTER_CUBIC)
+        t2, c2, ch2 = ppocr.recognise(p2)
+        if ppocr.misses() > m0: return '', 0.0
+        if t2.strip(): text, conf, ch = t2, c2, [(x / STRETCH, c_, p_) for x, c_, p_ in ch2]
+    ch = [(x - 10, c, p) for x, c, p in ch]
+    if CIRCLED: ch = circled_marks(b, ch)
+    if PUNCT: ch = punct_marks(b, ch)
+    vis = [q for q in ch if q[1].strip()]
+    if len(vis) >= 4:
+        xs = [q[0] for q in vis]; gaps = np.diff(xs); mg = float(np.median(gaps)) if len(gaps) else 0
+        def stray(i, nb):        # char i is a lone mark separated from its neighbour nb by a wide gap
+            return vis[i][1] in JUNK and abs(vis[i][0] - vis[nb][0]) > 2.2 * mg
+        while len(vis) > 3 and stray(-1, -2): vis.pop()
+        while len(vis) > 3 and stray(0, 1) and not re.match(r'[\d(\[]', vis[0][1]): vis.pop(0)
+        lo, hi = vis[0][0], vis[-1][0]
+        text = ''.join(c for x, c, p in ch if lo <= x <= hi)
+        conf = float(np.mean([p for *_, p in vis]))
+    text = re.sub(r'\s+', ' ', text).strip()
+    text = strip_tails(text)
+    if RESPACE and len(vis) >= 4 and sum('가' <= c <= '힣' for c in text) > 0.5 * len(text.replace(' ', '')):
+        text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
+    text = strip_tails(text)
+    if PUNCT: text = tail_period(b, [q for q in ch if q[1].strip()], text)
+    if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
+        text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
+    return text, conf * 100
 
 
 CIRCLED = os.environ.get('OCR_CIRCLED', '0') == '1'      # experimental: exam fonts vary too much

@@ -456,6 +456,16 @@ async function poll(id, since) {
   try { j = await api(`jobs/${id}?since=${since}`); } catch (e) { return; }
   const body = $('#logBody'); if (since === 0) { body.textContent = ''; S.jobLog = ''; }
   body.textContent += j.log; body.scrollTop = body.scrollHeight; S.jobLog += j.log;
+  // 자동 처리 reads text page by page: a finished page can be opened while the next ones are read
+  const done = [...j.log.matchAll(/글자 인식 완료: (\d+)쪽/g)].map((m) => +m[1]);
+  if (done.length && j.running) {
+    if (!S.dirty && j.exam === S.cur) { S.bust = Date.now(); loadExams(S.cur).catch(() => {}); }
+    const n = done[0];
+    if (!S.pageToast || S.pageToast !== j.id) {
+      S.pageToast = j.id;
+      toast(`${n}쪽 검수 가능`, { action: { label: '열기', fn: () => { goTab('edit'); if (typeof gotoPage === 'function') gotoPage(n); } } });
+    }
+  }
   S.job = j; showJob(j);
   if (j.running) return setTimeout(() => poll(id, j.size), 600);
   try { const r = JSON.parse(store.get('ek.resume') || 'null'); if (r && r.exam === j.exam && r.step === j.step) localStorage.removeItem('ek.resume'); } catch (e) { /* */ }

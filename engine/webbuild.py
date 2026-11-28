@@ -55,6 +55,22 @@ shutil.copy(KIT + '/vendor/ppocr/inference.onnx', out + '/model/rec.onnx')
 # load this one (web/ocrworker.js)
 import gzip
 open(out + '/model/rec.onnx.gz', 'wb').write(gzip.compress(open(out + '/model/rec.onnx', 'rb').read(), compresslevel=9, mtime=0))
+# reference line for the graphics-chip (WebGPU) OCR runner: a text line from the sample photo and its reading
+# by the CPU model here; a runner whose reading differs is not used (web/ocrworker.js selfTest)
+def gputest():
+    import base64, cv2, numpy as np
+    sys.path.insert(0, ENG); os.environ.setdefault('PPOCR_DIR', KIT + '/vendor/ppocr')
+    import ppocr
+    g = cv2.imread(os.path.join(WEB, 'sample.jpg'), 0)
+    band = g[912:964, 440:1060]                          # '2. 다음 글의 내용과 일치하지 않는 것은?' in the sample photo
+    x = ppocr._input(band, 48)                           # (1,3,48,w) float32, channel 0 = the grey line
+    gray = np.round((x[0, 0] * 0.5 + 0.5) * 255).astype(np.uint8)
+    xx = ((gray.astype(np.float32) / 255.0 - 0.5) / 0.5)[None, None].repeat(3, 1).astype(np.float32)
+    idx = ppocr.reduce(ppocr._load()['sess'].run(None, {'x': xx})[0][0])[0]
+    json.dump(dict(w=int(xx.shape[3]), gray=base64.b64encode(gray.tobytes()).decode(), idx=[int(i) for i in idx]),
+              open(out + '/model/gputest.json', 'w'))
+try: gputest()
+except Exception as e: print('gputest skipped:', e)
 for f in ('favicon.svg', 'sample.jpg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'):
     shutil.copy(os.path.join(WEB, f), os.path.join(out, f))
 font = KIT + '/vendor/pretendard/PretendardVariable.woff2'
@@ -79,9 +95,9 @@ def put(rel, text):                                     # a web file, its import
 
 
 src = lambda f: open(os.path.join(WEB, f), encoding='utf-8').read()
-for f in ('engine.zip', 'model/rec.onnx', 'model/rec.onnx.gz') + (('engine-pyc.zip',) if PYC else ()) + (('pretendard.woff2',) if os.path.exists(font) else ()): ver(f)
+for f in ('engine.zip', 'model/rec.onnx', 'model/rec.onnx.gz') + (('model/gputest.json',) if os.path.exists(out + '/model/gputest.json') else ()) + (('engine-pyc.zip',) if PYC else ()) + (('pretendard.woff2',) if os.path.exists(font) else ()): ver(f)
 for f in ('cache.js', 'store.js', 'painter.js', 'imgworker.js', 'ocrworker.js', 'worker.js'): put(f, src(f))
-LOADS = ('worker.js', 'ocrworker.js', 'imgworker.js', 'painter.js', 'cache.js', 'engine.zip', 'model/rec.onnx', 'model/rec.onnx.gz') + (('engine-pyc.zip',) if PYC else ())
+LOADS = ('worker.js', 'ocrworker.js', 'imgworker.js', 'painter.js', 'cache.js', 'engine.zip', 'model/rec.onnx', 'model/rec.onnx.gz') + (('model/gputest.json',) if os.path.exists(out + '/model/gputest.json') else ()) + (('engine-pyc.zip',) if PYC else ())
 put('local.js', src('local.js').replace('/*EK_ASSETS*/{}', json.dumps({f: V[f] for f in LOADS})))
 
 # the UI font: the same Pretendard 1.3.9 in unicode-range pieces from the CDN (a page loads only the pieces

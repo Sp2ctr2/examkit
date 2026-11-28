@@ -20,7 +20,7 @@ FRAME = tuple(int(v) for v in G.CONTENT)
 
 
 def load(n):
-    o = cv2.imread(E + f'/scan/w{n}.png', 0)
+    o = __import__('memo').imread(E + f'/scan/w{n}.png')        # shared (browser): not modified below
     b = (o < 120).astype(np.uint8)
     bl = (o < 185).astype(np.uint8)          # ruled lines are often faint grey
     v = __import__('morph').open_line(bl, 80, 0)

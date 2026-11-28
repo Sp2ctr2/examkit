@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # examkit runner.  Usage: examkit/ek <command> <exam-dir> [args]
 #   profiles                   list page-format profiles (paper size, columns, frame, footer)
-#   new     <dir> [profile]    create an exam folder (default profile: a4-2col)
-#   auto    <dir>              ★ one-shot: setup→warp→dewarp→layout→OCR draft→(stop for review)→build→QA
+#   new     <dir> [profile]    create an exam folder (default profile: a4-2col; "auto": picked from the photos by `auto`)
+#   auto    <dir>              ★ one-shot: setup→(detect)→warp→dewarp→layout→OCR draft→(stop for review)→build→QA
+#   detect  <dir>              pick the page-format profile that fits the photos/scans/PDF in <dir>/src
 #   setup                      install deps + fonts + OCR (once per container)
 #   warp    <dir> [pages..]    straighten photos/scans/PDF in <dir>/src -> <dir>/scan
 #   dewarp  <dir> [pages..]    straighten wavy text lines (crumpled paper)
@@ -54,6 +55,18 @@ py() { "$PY" "$ENG/$1" "${@:2}"; }
 allpy() { "$PY" "$ENG/all.py" > "$EXAM/all.log" 2>&1 || { cat "$EXAM/all.log"; exit 1; }; grep '^\[p' "$EXAM/all.log" || true; }
 placeholders() { grep -l -e '«row' -e '«OCR' -e '\[?점\]' -e ' ocr=1' "$EXAM"/c/p*.txt 2>/dev/null || true; }
 
+# exam folder from the template with profile $1 ("auto": a4-2col until `auto` / `detect` picks one from the photos)
+new_exam() {
+  local P="$1"; [ "$P" = auto ] || [ -f "$KIT/profiles/$P.json" ] || { echo "unknown profile $P (ek profiles)"; exit 1; }
+  mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"; copy_new "$KIT/template" "$EXAM"; mkdir -p "$EXAM/src"
+  "$PY" -c "import json,sys;p=sys.argv[2];c=json.load(open(p,encoding='utf-8'));a=sys.argv[1]=='auto';c['profile']='a4-2col' if a else sys.argv[1]
+c.pop('profile_auto',None);c.pop('profile_detected',None)
+if a: c['profile_auto']=True
+json.dump(c,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=1)" "$P" "$EXAM/config.json"
+  if [ "$P" = auto ]; then echo "created $EXAM (profile auto: a4-2col until detected from the photos) — put photos/PDF in src/"
+  else echo "created $EXAM (profile $P) — put photos/PDF in src/"; fi
+}
+
 do_build() {
   NAME="${1:-$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('title','exam'))" "$EXAM/config.json")}"
   cd "$EXAM"
@@ -73,9 +86,10 @@ case "$cmd" in
   auto)
     [ -d "$KIT/vendor/hanb" ] || bash "$KIT/setup.sh"
     mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"
-    [ -f "$EXAM/config.json" ] || { copy_new "$KIT/template" "$EXAM"; echo "config.json 생성됨 (profile=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['profile'])" "$EXAM/config.json")) — 학교 양식에 맞는 profile 확인: ek profiles"; }
+    [ -f "$EXAM/config.json" ] || { new_exam auto >/dev/null; echo "config.json 생성됨 (양식은 사진에서 자동 선택 — 직접 고르려면: ek profiles)"; }
     ls "$EXAM"/src/* >/dev/null 2>&1 || { echo "사진/스캔/PDF를 $EXAM/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)"; exit 1; }
     if ! ls "$EXAM"/scan/w1.png >/dev/null 2>&1; then
+      if grep -Eq '"profile_auto": *true' "$EXAM/config.json"; then py detect.py --auto || true; fi   # format from the photos
       py warp.py || { echo "warp 실패 쪽 있음 → corners.json 지정 후 다시 auto"; exit 1; }
       [ "$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import geom;print(geom.ANCHOR)" "$ENG")" = scan ] || py dewarp.py
     fi
@@ -86,10 +100,8 @@ case "$cmd" in
     left=$(placeholders)
     if [ -n "$left" ]; then echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
     do_build "$@";;
-  new)   mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"; copy_new "$KIT/template" "$EXAM"; mkdir -p "$EXAM/src"
-         P="${1:-a4-2col}"; [ -f "$KIT/profiles/$P.json" ] || { echo "unknown profile $P (ek profiles)"; exit 1; }
-         "$PY" -c "import json,sys;p=sys.argv[2];c=json.load(open(p));c['profile']=sys.argv[1];json.dump(c,open(p,'w'),ensure_ascii=False,indent=1)" "$P" "$EXAM/config.json"
-         echo "created $EXAM (profile $P) — put photos/PDF in src/";;
+  new)   new_exam "${1:-a4-2col}";;
+  detect) py detect.py "$@";;
   warp)  py warp.py "$@";;
   dewarp) py dewarp.py "$@";;
   layout) py layout.py "$@";;
@@ -111,5 +123,5 @@ case "$cmd" in
       for c in $(seq 0 $((nc-1))); do py sheet.py "$n" "$c" "$EXAM/sheet${n}_$c.png" >/dev/null; done; done
     ls "$EXAM"/sheet*.png;;
   score) py score.py "${1:-25}";;
-  *) sed -n '2,17p' "$0"; exit 1;;
+  *) sed -n '2,18p' "$0"; exit 1;;
 esac

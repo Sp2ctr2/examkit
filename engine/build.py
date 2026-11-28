@@ -246,17 +246,21 @@ def mask(n, x0, y0, x1, y1):
 
 def img(n, x0, y0, x1, y1, clean=(), name=None, black=40, white=None, pad=6, dst=None):
     """place a picture cropped from the scan region (scan coords).  clean=[(x0,y0,x1,y1),..] whitened first"""
-    import cv2, numpy as np
-    g = _rd.gray(n)                      # == cv2.imread(scan/w{n}.png, 0), shared with row detection (never modified in place)
-    for (a, b_, c, d) in clean:          # remove pencil marks: inpaint strokes darker than the local background
-        reg = g[b_:d, a:c]; bg = float(np.percentile(reg, 75))
-        m = (reg < bg - 28).astype(np.uint8)
-        m = cv2.dilate(m, np.ones((5, 5), np.uint8))
-        full = np.zeros_like(g); full[b_:d, a:c] = m * 255
-        g = cv2.inpaint(g, full, 5, cv2.INPAINT_TELEA)
-    crop = g[y0:y1, x0:x1].astype(np.float32)
-    wp = white if white is not None else float(np.percentile(crop, 97))
-    crop = np.clip((crop - black) / max(1, wp - black) * 255, 0, 255).astype(np.uint8)
+    import cv2, numpy as np, memo
+
+    def cut():
+        g = _rd.gray(n)                  # == cv2.imread(scan/w{n}.png, 0), shared with row detection (never modified in place)
+        for (a, b_, c, d) in clean:      # remove pencil marks: inpaint strokes darker than the local background
+            reg = g[b_:d, a:c]; bg = float(np.percentile(reg, 75))
+            m = (reg < bg - 28).astype(np.uint8)
+            m = cv2.dilate(m, np.ones((5, 5), np.uint8))
+            full = np.zeros_like(g); full[b_:d, a:c] = m * 255
+            g = cv2.inpaint(g, full, 5, cv2.INPAINT_TELEA)
+        crop = g[y0:y1, x0:x1].astype(np.float32)
+        wp = white if white is not None else float(np.percentile(crop, 97))
+        return np.clip((crop - black) / max(1, wp - black) * 255, 0, 255).astype(np.uint8)
+    # the same picture in every build while the scan is unchanged (browser: kept, the inpainting is slow)
+    crop = memo.cached(f'img{n},{x0},{y0},{x1},{y1},{[tuple(q) for q in clean]!r},{black},{white}', _rd.R + f'w{n}.png', cut)
     os.makedirs(W + '/img', exist_ok=True)
     fn = name or f'p{n}_{x0}_{y0}.png'; cv2.imwrite(W + '/img/' + fn, crop)
     mask(n, x0 - pad, y0 - pad, x1 + pad, y1 + pad)

@@ -9,7 +9,7 @@ THR = int(os.environ.get('THR', 92))
 _o = {}; _m = {}
 
 def _orig0(n):
-    o = cv2.imread(R + f'w{n}.png', 0)
+    o = __import__('memo').imread(R + f'w{n}.png')
     b = (o < THR).astype(np.uint8)
     # drop long rules (box borders)
     v = __import__('morph').open_line(b, 45, 0)

@@ -63,9 +63,33 @@ def _infer(x):
     key = hashlib.sha1(x.tobytes()).hexdigest() + 'x%d' % x.shape[3]
     hit = _ekweb.CACHE.get(key)
     if hit is not None: return hit
-    _ekweb.PENDING[key] = x
-    T = max(1, x.shape[3] // 8)                          # not known yet: an empty line, the step runs again
+    return _pending(key, x)
+
+
+def _pending(key, x):
+    """not known yet: queued for the model, an empty line meanwhile (the step runs again)"""
+    import _ekweb
+    _ekweb.PENDING[key] = x; _S['miss'] = _S.get('miss', 0) + 1
+    T = max(1, x.shape[3] // 8)
     return np.zeros(T, np.int32), np.ones(T, np.float32), 0, np.zeros(1, np.int32), np.zeros(1, np.float32)
+
+
+def _infer_band(gray_band, height):
+    """_infer(_input(gray_band, height)); in the browser the answer is looked up by the line image itself
+    (a tenth of the bytes of the model input to hash, and no input to build when it is known)"""
+    if not WEB: return _infer(_input(gray_band, height))
+    import _ekweb
+    _load()
+    g = np.ascontiguousarray(gray_band)
+    key = 'b' + hashlib.sha1(g.tobytes() + repr((g.shape, g.dtype.str, height)).encode()).hexdigest()
+    hit = _ekweb.CACHE.get(key)
+    if hit is not None: return hit
+    return _pending(key, np.ascontiguousarray(_input(gray_band, height), np.float32))
+
+
+def misses():
+    """how many answers were not known yet in this run (browser)"""
+    return _S.get('miss', 0)
 
 
 def _input(gray_band, height):
@@ -81,7 +105,7 @@ def recognise(gray_band, height=48):
     chars = _chars()
     h, w = gray_band.shape[:2]
     if h < 4 or w < 4: return '', 0.0, []
-    idx, conf, *_ = _infer(_input(gray_band, height)); T = len(idx)
+    idx, conf, *_ = _infer_band(gray_band, height); T = len(idx)
     out, last = [], 0
     for t, (i, c) in enumerate(zip(idx, conf)):
         if i != 0 and i != last:
@@ -97,5 +121,5 @@ def candidates(gray_band, k=6, height=48):
     chars = _chars()
     h, w = gray_band.shape[:2]
     if h < 4 or w < 4: return []
-    *_, top, tp = _infer(_input(gray_band, height))
+    *_, top, tp = _infer_band(gray_band, height)
     return [(chars[i] if i < len(chars) else '', float(p)) for i, p in zip(top[:k], tp[:k])]

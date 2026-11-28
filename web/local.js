@@ -250,30 +250,47 @@
   // the model, compressed where the runners can unpack it (8 instead of 13 MB to download)
   const MODEL = typeof DecompressionStream !== 'undefined' && ASSETS['model/rec.onnx.gz'] ? A('model/rec.onnx.gz') : A('model/rec.onnx');
   let pool = null, poolTimer = 0, poolReady = null; const queue = [];
+  // a graphics chip (WebGPU): one runner on it, checked against a reference line first (web/ocrworker.js)
+  let GPU = false;
+  (async () => { try { GPU = !!(navigator.gpu && ASSETS['model/gputest.json'] && await navigator.gpu.requestAdapter()); } catch (e) { GPU = false; } })();
+  let ups = [];
+  function runner(ep) {
+    const w = new Worker(A('ocrworker.js'), { type: 'module' }); w.job = null; w.ep = ep;
+    ups.push(new Promise((res) => { w.up = res; }));
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'ready') {
+        if (m.error && w.ep === 'webgpu') { retire(w); pump(); }   // no usable graphics chip: CPU runners only
+        w.up(m.error || null); return;
+      }
+      const j = w.job; w.job = null;
+      if (j && m.error && (w.ep === 'webgpu' || (/memory|backend|abort/i.test(m.error) && pool && pool.some((x) => x !== w && !x.dead)))) {
+        retire(w); queue.unshift(j);                            // GPU unusable / out of memory: the line goes on
+      } else if (j) (m.error ? j.no(new Error(m.error)) : j.ok(m.out[0]));
+      pump();
+    };
+    w.onerror = (e) => {                       // a runner that stopped: its line goes to another one
+      const j = w.job; w.job = null; retire(w); w.up(e.message || 'OCR');
+      if (j) { if (pool && pool.some((x) => !x.dead)) queue.unshift(j); else j.no(new Error('OCR 모델을 실행하지 못했습니다' + (e.message ? ': ' + e.message : ''))); }
+      pump();
+    };
+    w.postMessage({ type: 'init', model: MODEL, ep, test: ep === 'webgpu' ? A('model/gputest.json') : null });
+    return w;
+  }
+  // a runner that cannot go on; when it was the GPU one, GPU is off; a CPU runner takes over if none is left
+  function retire(w) {
+    if (w.dead) return;
+    w.dead = true; w.terminate();
+    if (w.job) { queue.unshift(w.job); w.job = null; }          // its line goes to another runner
+    if (w.ep === 'webgpu') GPU = false;
+    if (pool && !pool.some((x) => !x.dead)) pool.push(runner('wasm'));
+  }
   function ocrPool() {
     clearTimeout(poolTimer);
     if (pool) return pool;
-    const ups = [];
-    pool = Array.from({ length: OCR_N }, () => {
-      const w = new Worker(A('ocrworker.js'), { type: 'module' }); w.job = null;
-      ups.push(new Promise((res) => { w.up = res; }));
-      w.onmessage = (e) => {
-        const m = e.data;
-        if (m.type === 'ready') { w.up(m.error || null); return; }
-        const j = w.job; w.job = null;
-        if (j && m.error && /memory|backend|abort/i.test(m.error) && pool && pool.some((x) => x !== w && !x.dead)) {
-          w.dead = true; w.terminate(); queue.unshift(j);       // out of memory: fewer runners, the line goes on
-        } else if (j) (m.error ? j.no(new Error(m.error)) : j.ok(m.out[0]));
-        pump();
-      };
-      w.onerror = (e) => {                     // a runner that stopped: its line goes to another one
-        const j = w.job; w.job = null; w.dead = true; w.up(e.message || 'OCR');
-        if (j) { if (pool && pool.some((x) => !x.dead)) queue.unshift(j); else j.no(new Error('OCR 모델을 실행하지 못했습니다' + (e.message ? ': ' + e.message : ''))); }
-        pump();
-      };
-      w.postMessage({ type: 'init', model: MODEL });
-      return w;
-    });
+    ups = [];
+    const eps = GPU ? ['webgpu', ...Array(mobile ? 0 : Math.max(0, OCR_N - 1)).fill('wasm')] : Array(OCR_N).fill('wasm');
+    pool = eps.map(runner);
     poolReady = Promise.all(ups);
     return pool;
   }

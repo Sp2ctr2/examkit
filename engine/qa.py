@@ -141,13 +141,16 @@ try:
     _g = np.exp(-0.5 * (np.arange(-12, 13) / 3.0) ** 2); _g /= _g.sum()
     import rowdet as _rdq, par as _par
     O, M, res = {}, {}, []
-    def _norules(b):                                   # box borders / dividers are not text
+    def _norules8(b):                                  # box borders / dividers are not text (0/1 uint8)
         b = b.astype(np.uint8)
         v = __import__('morph').open_line(b, 45, 0)
         h = __import__('morph').open_line(b, 90, 1)
-        return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
+        return b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
+    def _norules(b): return _norules8(b).astype(np.float32)
     def _scanpage(n):                                  # O[n] (scan ink) and M[n] (rendered ink) of page n
-        o_ = _rdq.apply_masks(_norules(cv2.imread(E + f'/scan/w{n}.png', 0) < 115), n)
+        import memo                                    # the scan side is the same in every build (browser: kept)
+        sc_ = memo.cached('qa115', E + f'/scan/w{n}.png', lambda: _norules8(memo.imread(E + f'/scan/w{n}.png') < 115))
+        o_ = _rdq.apply_masks(sc_.astype(np.float32), n)
         m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
         m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
         m_ = _norules(m < 140)

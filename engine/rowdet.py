@@ -10,9 +10,19 @@ if os.path.exists(_mp):
 def apply_masks(img,n,val=0):
     for (a,b_,c,d) in MASKS.get(n,[]): img[int(b_):int(d),int(a):int(c)]=val
     return img
+def masked(img,n,ys,xs):
+    """apply_masks(img.copy(),n)[ys,xs] (two slices) without copying the whole page"""
+    H,W=img.shape[:2]
+    r0,r1,_=ys.indices(H); c0,c1,_=xs.indices(W)
+    t=img[r0:r1,c0:c1].copy()
+    for (a,b_,c,d) in MASKS.get(n,[]):
+        m0,m1,_=slice(int(b_),int(d)).indices(H); k0,k1,_=slice(int(a),int(c)).indices(W)
+        y0,y1,x0_,x1_=max(m0,r0),min(m1,r1),max(k0,c0),min(k1,c1)
+        if y0<y1 and x0_<x1_: t[y0-r0:y1-r0,x0_-c0:x1_-c0]=0
+    return t
 _gray={}; _fut={}
 def _read(n):
-    if n not in _gray: _gray[n]=cv2.imread(R+f'w{n}.png',0)
+    if n not in _gray: _gray[n]=__import__('memo').imread(R+f'w{n}.png')   # decoded once while unchanged (browser)
     return _gray[n]
 def gray(n):
     """the straightened scan w{n}.png in grayscale, read once per process (shared: do not modify it in place)"""
@@ -51,8 +61,17 @@ def prefetch(ns):
     for n in ns: _fut[n]=ex.submit(_ink,n)
     ex.shutdown(wait=False)
 def rows(n,x0,x1,y0,y1,thr=6,minh=11,split=False):
-    t=apply_masks(ink(n).copy(),n)[:,x0:x1]
-    p=np.convolve(t.sum(1).astype(float),np.ones(5)/5,'same')
+    I=ink(n); H=I.shape[0]
+    if y0-11<0 or y1>H:                  # (near the top / past the bottom: the whole page, as written)
+        t=masked(I,n,slice(None),slice(x0,x1))
+        p=np.convolve(t.sum(1).astype(float),np.ones(5)/5,'same')
+    else:
+        # only rows y0-8 .. y1+8 are looked at (the smoothing window is 5 rows, split_tall looks 3 rows
+        # around its cuts): the band alone, placed in full-height arrays -> the same numbers
+        b0,b1=y0-8,min(H,y1+8)
+        tb=masked(I,n,slice(b0,b1),slice(x0,x1))
+        t=np.zeros((H,tb.shape[1]),tb.dtype); t[b0:b1]=tb
+        p=np.zeros(H); p[b0:b1]=np.convolve(tb.sum(1).astype(float),np.ones(5)/5,'same')
     out=[];inr=False
     for y in range(y0,y1):
         if p[y]>thr and not inr: inr=True; s=y
@@ -114,7 +133,7 @@ MERGES = []
 
 def segments(n,y,x0,x1,gap=36,half=15):
     """ink segments (x ranges) on the text row centred at y, separated by gaps > gap"""
-    t=apply_masks(ink(n).copy(),n)[int(y-half):int(y+half),x0:x1]
+    t=masked(ink(n),n,slice(int(y-half),int(y+half)),slice(x0,x1))
     cs=np.where(t.sum(0)>0)[0]
     if not len(cs): return []
     out=[];s=cs[0];p=cs[0]

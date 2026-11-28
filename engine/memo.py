@@ -29,3 +29,10 @@ def cached(tag, path, fn):
     while total > limit and len(M) > 1:
         k0 = next(iter(M)); total -= size(M.pop(k0)[1])
     return v
+
+
+def imread(path, flags=0):
+    """cv2.imread(path, flags) (default grey), decoded once while the file is unchanged (browser); the
+    result is shared: do not modify it in place"""
+    import cv2
+    return cached(f'imread{flags}', path, lambda: cv2.imread(path, flags))

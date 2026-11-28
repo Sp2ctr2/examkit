@@ -1,5 +1,6 @@
 {
   "extends": "a4-2col",
+  "label": "스캔본·PDF A4 2단",
   "desc": "이미 평평한 스캔본/PDF (A4 2단): 기울기만 보정",
   "anchor": "scan"
 }

@@ -14,7 +14,7 @@ _g = np.exp(-0.5 * (np.arange(-10, 11) / SIG) ** 2); _g /= _g.sum()
 def blur(x): return np.convolve(x, _g, 'same')
 O = {}; RW = {}
 def _orig0(n):
-    o = cv2.imread(R + f'w{n}.png', 0); b = (o < 115).astype(np.uint8)
+    o = __import__('memo').imread(R + f'w{n}.png'); b = (o < 115).astype(np.uint8)
     v = __import__('morph').open_line(b, 45, 0)
     h = __import__('morph').open_line(b, 120, 1)
     return b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
@@ -77,6 +77,73 @@ def fit(job):
     return key, best
 
 
+def evaluate_many(tpl, base, idx, spb, LS, WS, ob, no, lo, hi):
+    """evaluate() for many spacings at once -> (scores, shifts) arrays (-9 / 0 where rejected).
+    Browser only: there numpy has no BLAS, so its dot products (np.correlate, np.convolve) and the matrix
+    product below all add up term by term in index order -> exactly the same numbers as evaluate().
+    Templates are zero-padded to a common length (adding exact zeros at the end of a sum changes
+    nothing); sums of squares are taken over each template's own length (pairwise summation)."""
+    lens, vals, sid, within = tpl
+    n = len(LS); SC = np.full(n, -9.0); SH_ = np.zeros(n, np.intp)
+    pos = base[None, :] + idx[None, :] * LS[:, None] + spb[None, :] * WS[:, None]
+    ok = ~(np.diff(pos, axis=1) < -40).any(1)
+    pos = pos - np.minimum(0, pos.min(1))[:, None]
+    L = (np.ceil((pos + lens[None, :]).max(1)) + 2).astype(np.intp)
+    a = max(0, lo); b = np.minimum(len(ob) - L, hi)          # valid shifts a..b (np.correlate 'valid' has len(ob)-L+1)
+    ok &= (len(ob) >= L) & (b >= a)
+    rows = np.nonzero(ok)[0]
+    if not len(rows): return SC, SH_
+    rows = rows[np.argsort(L[rows], kind='stable')]               # similar lengths together: less zero padding
+    obp = np.zeros(len(ob) + int(L.max()) + hi + 2); obp[:len(ob)] = ob
+    for c0 in range(0, len(rows), 48):
+        rr = rows[c0:c0 + 48]; Lr = L[rr]; br = b[rr]; nr = len(rr); Lm = int(Lr.max())
+        p = np.rint(pos[rr]).astype(np.intp)
+        at = (p[:, sid] + within[None, :]) + (np.arange(nr) * Lm)[:, None]
+        tp = np.bincount(at.ravel(), weights=np.tile(vals, nr), minlength=nr * Lm).reshape(nr, Lm).astype(np.float32)
+        # blur == np.convolve(tp, _g, 'same') per row: the 21 terms added in order onto a zero-padded copy
+        A = np.zeros((nr, Lm + 20)); A[:, 10:10 + Lm] = tp
+        tb = np.zeros((nr, Lm)); tmp = np.empty((nr, Lm))
+        for k in range(len(_g)):
+            np.multiply(A[:, k:k + Lm], _g[k], out=tmp); tb += tmp
+        tb[np.arange(Lm)[None, :] >= Lr[:, None]] = 0.0          # each template ends at its own length
+        nt = np.empty(nr)
+        for l_ in np.unique(Lr):
+            r_ = np.nonzero(Lr == l_)[0]; t_ = tb[r_, :l_]
+            nt[r_] = np.sqrt((t_ * t_).sum(1)) + 1e-9
+        ns = int(br.max()) - a + 1
+        F = np.dot(tb, np.lib.stride_tricks.as_strided(obp[a:], (Lm, ns), (obp.strides[0], obp.strides[0])))   # term by term (no BLAS)
+        for i in range(nr):
+            sc = F[i, :br[i] - a + 1] / (nt[i] * no)
+            j = int(np.argmax(sc))
+            if sc[j] > -9: SC[rr[i]] = float(sc[j]); SH_[rr[i]] = a + j
+    return SC, SH_
+
+
+def fit_fast(job):
+    """fit() with each grid evaluated at once (evaluate_many): the same result, browser only"""
+    key, slices, base, idx, spb, ob, lo, hi, nsp, lsmin = job
+    lens = np.array([len(sl) for sl in slices], np.intp)
+    vals = np.concatenate(slices) if len(slices) else np.zeros(0, np.float32)
+    sid = np.repeat(np.arange(len(slices)), lens)
+    within = np.arange(len(vals)) - np.repeat(np.cumsum(lens) - lens, lens)
+    tpl = (lens, vals, sid, within)
+    no = np.sqrt((ob * ob).sum()) + 1e-9
+    best = (-9, 0, 0, 0)
+
+    def grid(ls_c, ws_c, best):
+        LS = np.repeat(ls_c, len(ws_c)); WS = np.tile(ws_c, len(ls_c))       # ls outer, ws inner (fit's loop order)
+        sc, s = evaluate_many(tpl, base, idx, spb, LS, WS, ob, no, lo, hi)
+        j = int(np.argmax(sc))                                  # the first of the best == strict '>' in loop order
+        return (float(sc[j]), LS[j], WS[j], int(s[j])) if sc[j] > best[0] else best
+    best = grid(np.arange(lsmin, 8.01, 0.5), np.arange(-2, 40.1, 2.0) if nsp else np.array([0.0]), best)
+    _, bl, bw, _ = best
+    best = grid(np.arange(bl - 0.5, bl + 0.51, 0.125), np.arange(bw - 2, bw + 2.01, 0.5) if nsp else np.array([0.0]), best)
+    return key, best
+
+
+FAST = sys.platform == 'emscripten' and os.environ.get('OPT2_FAST', '1') == '1'     # numpy without BLAS: exact
+
+
 def fit_cached(job):
     """fit(), remembered by its exact inputs in the browser (one Python for all steps): a rebuild after a
     few edits only fits the lines that changed.  Natively (a new process per step) = fit()."""
@@ -90,7 +157,7 @@ def fit_cached(job):
     C = ek.__dict__.setdefault('OPT2', {}); k = h.hexdigest()
     if k not in C:
         if len(C) > 20000: C.clear()
-        C[k] = fit(job)[1]
+        C[k] = (fit_fast if FAST else fit)(job)[1]
     return key, C[k]
 
 
@@ -99,9 +166,9 @@ def _workers(njobs):
     return max(1, min(par.workers(8), njobs // 8))
 
 
-def main():
+def make_jobs(meta):
+    """(keys, jobs): one grid search per line, with everything it needs"""
     import par
-    meta = json.load(open(W + '/meta.json'))
     par.prefetch(orig, sorted({mt['n'] for mt in meta.values() if 'n' in mt and mt.get('kind') in ('j', 'n', 'L')}))  # scans, in threads
     par.gate()                          # started early by fit.js: wait here until the raw render is done
     chars = json.load(open(W + '/chars.json'))
@@ -129,6 +196,12 @@ def main():
         ob = blur(orig(n)[int(y - 15):int(y + 15), max(0, wl):min(PW, wr)].sum(0))
         exp = int(mt['l']) - max(0, wl)
         jobs.append((key, slices, base, idx, spb, ob, exp - 40, exp + 40, int(isp.sum()), lsmin))
+    return keys, jobs
+
+
+def main():
+    meta = json.load(open(W + '/meta.json'))
+    keys, jobs = make_jobs(meta)
     nw = _workers(len(jobs)); res = None
     if nw > 1:
         try:

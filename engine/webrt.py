@@ -110,16 +110,20 @@ class FakeSubprocess:
 
 
 def ek_new(d, profile='a4-2col'):
-    if not os.path.exists(f'{KIT}/profiles/{profile}.json'): return 1, f'unknown profile {profile}'
+    """`ek new d profile`; profile "auto": a4-2col until auto / detect picks one from the photos"""
+    auto_ = profile == 'auto'
+    if not auto_ and not os.path.exists(f'{KIT}/profiles/{profile}.json'): return 1, f'unknown profile {profile}'
     src = KIT + '/template'
     for r, ds, fs in os.walk(src):
         t = os.path.join(d, os.path.relpath(r, src)); os.makedirs(t, exist_ok=True)
         for f in fs:
             if not os.path.exists(os.path.join(t, f)): shutil.copy(os.path.join(r, f), os.path.join(t, f))
     os.makedirs(d + '/src', exist_ok=True)
-    c = json.load(open(d + '/config.json', encoding='utf-8')); c['profile'] = profile
+    c = json.load(open(d + '/config.json', encoding='utf-8')); c['profile'] = 'a4-2col' if auto_ else profile
+    c.pop('profile_auto', None); c.pop('profile_detected', None)
+    if auto_: c['profile_auto'] = True
     json.dump(c, open(d + '/config.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    return 0, f'created {d} (profile {profile})'
+    return 0, f'created {d} (profile {"auto: a4-2col until detected from the photos" if auto_ else profile})'
 
 
 # ------------------------------------------------------------------ OCR model through the page
@@ -181,14 +185,22 @@ async def _read_pending():
         for k in list(_ekweb.CACHE)[:3000]: del _ekweb.CACHE[k]
 
 
-async def model_step(script, args, d, log, env=None):
-    """run a step that may read text with the OCR model until every line it asks for has been read"""
+async def model_step(script, args, d, log, env=None, only=None):
+    """run a step that may read text with the OCR model until every line it asks for has been read.
+    only: the files the step writes (then nothing else is put back between rounds: e.g. pages the teacher
+    edits meanwhile)"""
     out = ''; T0 = time.time()
     for rnd in range(6):
-        snap = _snapshot(d); _ekweb.PENDING.clear()
+        snap = _snapshot(d) if only is None else {p: (open(p, 'rb').read() if os.path.exists(p) else None) for p in only}
+        _ekweb.PENDING.clear()
         rc, out = inproc(script, args, d, env=env)
         if not _ekweb.PENDING: break
-        _restore(d, snap)
+        if only is None: _restore(d, snap)
+        else:
+            for p, b in snap.items():
+                if b is None:
+                    if os.path.exists(p): os.remove(p)
+                else: open(p, 'wb').write(b)
         n = len(_ekweb.PENDING); t0 = time.time()
         await _read_pending()
         log.write(f'(글자 인식: {n}줄, {time.time() - t0:.1f}s)\n'); log.flush()
@@ -318,8 +330,9 @@ async def do_build(d, log, args=(), job=None):
 async def ek_step(step, d, args, log, job=None):
     """one `ek <step> <dir> args` -> exit code (written to log as ek would print it)"""
     args = [str(a) for a in args]
-    if step in ('warp', 'rewarp'):
+    if step in ('warp', 'rewarp', 'detect'):
         await _need_pdf_tools(d)
+    if step == 'detect': return inproc('detect.py', args, d, out=log)[0]
     if step == 'warp': return inproc('warp.py', args, d, out=log)[0]
     if step == 'rewarp':
         n = str(int(args[0]))
@@ -361,7 +374,7 @@ def busy():
 
 
 async def auto(d, log, args, job):
-    if not os.path.exists(d + '/config.json'): ek_new(d)
+    if not os.path.exists(d + '/config.json'): ek_new(d, 'auto')
     if not [p for p in glob.glob(d + '/src/*') if os.path.isfile(p)]:
         log.write(f'사진/스캔/PDF를 {d}/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)\n'); return 1
     total = len(U.sources(d)) if U else 0
@@ -377,6 +390,9 @@ async def auto(d, log, args, job):
             log.write(f'이어서: {undone}쪽 물결 보정\n'); inproc('dewarp.py', undone, d, out=log); await tick(job)
     if not os.path.exists(d + '/scan/w1.png'):
         await _need_pdf_tools(d)
+        if json.load(open(d + '/config.json', encoding='utf-8')).get('profile_auto'):      # format from the photos
+            t0 = time.time(); inproc('detect.py', ['--auto'], d, out=log)
+            log.write(f'(detect.py {time.time() - t0:.1f}s)\n'); await tick(job)
         t0 = time.time()
         if inproc('warp.py', (), d, out=log)[0]:
             log.write('펴기 실패 쪽 있음 → 원본 탭 › 모서리로 4점 지정 후 다시 자동 처리\n'); return 1
@@ -387,8 +403,10 @@ async def auto(d, log, args, job):
     if lay:
         if await model_step('layout.py', lay, d, log): return 1
         await tick(job)
-    if any('«row' in open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt')):
-        await model_step('ocr.py', (), d, log); await tick(job)
+    # text page by page: each page can be reviewed as soon as its draft is there (the next ones go on)
+    for n in [k for k in _scan_pages(d) if os.path.exists(d + f'/c/p{k}.txt') and '«row' in open(d + f'/c/p{k}.txt', encoding='utf-8').read()]:
+        await model_step('ocr.py', [n], d, log, only=[d + f'/c/p{n}.txt'])
+        log.write(f'글자 인식 완료: {n}쪽\n'); log.flush(); await tick(job)
     rc, out = inproc('tidy.py', (), d)
     ls = out.rstrip('\n').split('\n'); log.write((ls[-1] if ls else '') + '\n')
     left = _placeholders(d)

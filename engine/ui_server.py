@@ -82,7 +82,7 @@ if '--add-user' in args:
     nm = args[args.index('--add-user') + 1]; add_user(nm, getpass.getpass(f'{nm} 비밀번호: ')); print('추가됨:', nm); sys.exit()
 PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560" viewBox="0 0 400 560"><rect width="400" height="560" fill="#eef0f4"/>'
                '<text x="200" y="290" font-size="22" text-anchor="middle" fill="#8a93a5" font-family="sans-serif">준비 중…</text></svg>').encode()
-STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'tidy', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid'}
+STEPS = {'rewarp', 'warp', 'dewarp', 'layout', 'ocr', 'tidy', 'quick', 'build', 'qa', 'auto', 'check', 'fontfit', 'grid', 'detect'}
 JOBS = {}; JLOCK = threading.Lock()
 NAME_RE = re.compile(r'^[\w가-힣][\w가-힣 .()\-]{0,60}$')
 
@@ -119,7 +119,8 @@ def exam_info(name):
     pdfs = sorted(glob.glob(d + '/out/*.pdf'), key=os.path.getmtime)
     txt = ''.join(open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt'))
     running = [j for j in JOBS.values() if j['exam'] == name and j.get('root') == uroot() and j['code'] is None]
-    return dict(name=name, title=cfg.get('title', ''), profile=cfg.get('profile', 'cnu-b4'), src=src_files(d),
+    return dict(name=name, title=cfg.get('title', ''), profile=cfg.get('profile', 'cnu-b4'), profile_auto=bool(cfg.get('profile_auto')),
+                profile_detected=cfg.get('profile_detected'), src=src_files(d),
                 pages=pages(d), pyfiles=sorted(int(m.group(1)) for p in glob.glob(d + '/p[0-9]*.py') for m in [re.fullmatch(r'p(\d+)\.py', os.path.basename(p))] if m),
                 pdf=os.path.relpath(pdfs[-1], d) if pdfs else None, qa=qa_head(d),
                 todo=dict(ocr=len(re.findall(r'^#.*\bocr=1\b', txt, re.M)), rows=txt.count('«row'), ocrfail=txt.count('«OCR'),
@@ -133,7 +134,7 @@ def exam_info(name):
 def profiles():
     out = []
     for f in sorted(glob.glob(KIT + '/profiles/*.json')):
-        j = json.load(open(f, encoding='utf-8')); out.append(dict(name=os.path.basename(f)[:-5], desc=j.get('desc', '')))
+        j = json.load(open(f, encoding='utf-8')); out.append(dict(name=os.path.basename(f)[:-5], desc=j.get('desc', ''), label=j.get('label', '')))
     return out
 
 
