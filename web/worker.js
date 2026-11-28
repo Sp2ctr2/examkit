@@ -51,6 +51,8 @@ async function init(b) {
   say('저장된 시험 불러오는 중', 88);
   store = createStore(py.FS, '/work');
   await store.load();
+  const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+  if (mobile) py.runPython("import os; os.environ['EK_MEMO_MB'] = '40'");      // less cached on phones (memory)
   py.runPython("import sys; sys.path.insert(0, '/kit/engine'); import webrt; webrt.init()");
   rt = py.pyimport('webrt');
   store.setBusy(() => { const b = rt.busy(); if (b && b.toJs) { const a = b.toJs(); b.destroy(); return a; } return Array.from(b || []); });

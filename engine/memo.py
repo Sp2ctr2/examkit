@@ -23,8 +23,9 @@ def cached(tag, path, fn):
         return hit[1]
     v = fn()
     M.pop(key, None); M[key] = ((st.st_mtime_ns, st.st_size), v)
+    limit = int(os.environ.get('EK_MEMO_MB', LIMIT >> 20)) << 20      # phones: smaller (set by web/worker.js)
     size = lambda x: getattr(x, 'nbytes', 0) if not isinstance(x, tuple) else sum(getattr(y, 'nbytes', 0) for y in x)
     total = sum(size(e[1]) for e in M.values())
-    while total > LIMIT and len(M) > 1:
+    while total > limit and len(M) > 1:
         k0 = next(iter(M)); total -= size(M.pop(k0)[1])
     return v

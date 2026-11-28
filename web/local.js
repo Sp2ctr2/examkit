@@ -128,11 +128,15 @@
 
   /* ------------------------------------------------------------ OCR: several model runners in parallel */
   let pool = null, oid = 0; const owait = new Map();
+  // phones / tablets: one model worker (memory: the engine itself may already hold several hundred MB)
+  const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+  let poolMax = MOBILE ? 1 : Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+  if (navigator.deviceMemory && navigator.deviceMemory <= 4) poolMax = Math.min(poolMax, 2);
+  let idleTimer = 0;
+  function dropPool() { if (pool) pool.forEach((w) => w.terminate()); pool = null; }
   function ocrPool() {
     if (pool) return pool;
-    const hc = navigator.hardwareConcurrency || 4;
-    const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
-    const n = Math.max(1, Math.min(mobile ? 2 : 6, hc - 1));
+    const n = poolMax;
     pool = Array.from({ length: n }, () => {
       const w = new Worker(here + 'ocrworker.js', { type: 'module' });
       w.onmessage = (e) => { const r = owait.get(e.data.id); owait.delete(e.data.id); if (r) (e.data.error ? r.no(new Error(e.data.error)) : r.ok(e.data.out)); };
@@ -142,7 +146,19 @@
     return pool;
   }
   // lines [{x: ArrayBuffer float32 [1,3,48,w], w}] -> per line the reduced model output, in order
+  // the model workers are let go after 25 s without work: their memory goes back to the engine
   async function infer(items) {
+    clearTimeout(idleTimer);
+    try {
+      return await infer1(items);
+    } catch (e) {
+      if (!/memory|backend|abort/i.test(String(e && e.message))) throw e;
+      dropPool(); poolMax = 1;                                   // out of memory: one worker, try again
+      await new Promise((r) => setTimeout(r, 300));
+      return await infer1(items);
+    } finally { clearTimeout(idleTimer); idleTimer = setTimeout(dropPool, 25000); }
+  }
+  async function infer1(items) {
     const P = ocrPool(); const parts = P.map(() => ({ idx: [], cost: 0 }));
     items.map((_, i) => i).sort((a, b) => items[b].w - items[a].w).forEach((i) => {
       const p = parts.reduce((a, b) => (a.cost <= b.cost ? a : b)); p.idx.push(i); p.cost += items[i].w;
@@ -150,7 +166,7 @@
     const res = new Array(items.length);
     await Promise.all(parts.map((p, k) => (p.idx.length ? new Promise((ok, no) => {
       const id = ++oid; owait.set(id, { ok, no, w: P[k] });
-      P[k].postMessage({ type: 'run', id, model: here + 'model/rec.onnx', items: p.idx.map((i) => items[i]) }, p.idx.map((i) => items[i].x));
+      P[k].postMessage({ type: 'run', id, model: here + 'model/rec.onnx', items: p.idx.map((i) => items[i]) });   // copied: kept for a retry
     }).then((out) => p.idx.forEach((i, j) => { res[i] = out[j]; })) : null)));
     return res;
   }
