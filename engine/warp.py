@@ -211,6 +211,22 @@ def frame_corners_hough(g, norm):
     Tc = cands(hs, True, True, 0.45 * w2); Bc = cands(hs, True, False, 0.45 * w2)
     Lc = cands(vs, False, True, 0.45 * h2); Rc = cands(vs, False, False, 0.45 * h2)
     if os.environ.get("WARP_DEBUG"): print("   cands", len(Tc), len(Bc), len(Lc), len(Rc))
+    # a top/bottom rule hidden by handwriting, a stamp or a fold: where the left and right rules both end
+    # stands in for it (a penalty keeps real printed rules first)
+    SYN = 0.06
+    def synth(top):
+        out = []
+        for Lf in Lc[:2]:
+            for R in Rc[:2]:
+                yl, yr = (Lf[1][0], R[1][0]) if top else (Lf[1][1], R[1][1])
+                if abs(yl - yr) > 0.06 * h2: continue
+                xl, xr = np.polyval(Lf[0], yl), np.polyval(R[0], yr)
+                if xr - xl < 0.4 * w2: continue
+                f = np.polyfit([xl, xr], [yl, yr], 1)
+                out.append((f, (xl, xr), 9, True))
+        return out
+    if Lc and Rc:
+        Tc = list(Tc) + synth(True); Bc = list(Bc) + synth(False)
     if not (Tc and Bc and Lc and Rc): return None
     best = None
     for T in Tc:
@@ -223,7 +239,9 @@ def frame_corners_hough(g, norm):
                     # closure: verticals end at top/bottom lines, horizontals end at left/right lines
                     sc = (abs(min(Lf[1][0], R[1][0]) - ty) + abs(max(Lf[1][1], R[1][1]) - by)) / h2 \
                        + (abs(min(T[1][0], B[1][0]) - lx) + abs(max(T[1][1], B[1][1]) - rx)) / w2 \
-                       + 0.01 * (T[2] + B[2] + Lf[2] + R[2])
+                       + 0.01 * (T[2] + B[2] + Lf[2] + R[2]) + SYN * ((len(T) > 3) + (len(B) > 3)) - 0.09 * ((len(T) > 3) + (len(B) > 3))
+                    if os.environ.get('WARP_DEBUG2'): print('   combo', round(sc, 3), 'T', round(ty / s), 'B', round(by / s), 'L', round(lx / s), 'R', round(rx / s),
+                                                           'ext', [round(v / s) for v in (*T[1], *B[1], *Lf[1], *R[1])])
                     if best is None or sc < best[0]: best = (sc, T[0], B[0], Lf[0], R[0])
     if os.environ.get("WARP_DEBUG"): print("   best", None if best is None else round(best[0], 3))
     if best is None or best[0] > float(os.environ.get("WARP_CLOSE", 0.12)): return None
