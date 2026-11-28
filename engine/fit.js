@@ -13,6 +13,8 @@ const fs = require('fs'), path = require('path');
 const pages = require('./pages.js');
 const E = process.env.EXAM, ENG = __dirname, PY = process.env.EK_PY || 'python3';
 const PDF = process.argv[2];
+// EK_LOWMEM=1 (a 512 MB server): no step starts early — one python step or one render at a time
+const LOWMEM = process.env.EK_LOWMEM === '1';
 
 class Fail extends Error { constructor(code) { super('exit ' + code); this.code = code; } }
 const kids = new Set();                         // running python steps (stopped if the build fails)
@@ -20,6 +22,7 @@ const kids = new Set();                         // running python steps (stopped
 // start an engine python script; out: 'inherit' | 'pipe' (stdout captured) | file descriptor.
 // early: it prepares, then waits on stdin until go().  -> { go(): Promise<{code, out}> }
 function py(script, out, early) {
+  if (early && LOWMEM) { let r; return { go() { r = r || py(script, out, false); return r.go(); } }; }
   const env = { ...process.env }; delete env.EK_GO;
   if (early) env.EK_GO = '1';
   const c = spawn(PY, [path.join(ENG, script)], { stdio: [early ? 'pipe' : 'ignore', out, out === 'pipe' ? 'inherit' : out], env });
@@ -37,6 +40,7 @@ function py(script, out, early) {
 
 // all.py > all.log 2>&1   (failure: show the log, stop);  go(show): show = grep '^\[p' all.log
 function allpy(early) {
+  if (early && LOWMEM) { let r; return { go(show) { r = r || allpy(false); return r.go(show); } }; }
   const log = path.join(E, 'all.log');
   const fd = fs.openSync(log, 'w');
   let r;
@@ -69,6 +73,7 @@ function measure() {
     browser = await launching;
     await pages.raw(browser, E);
     const opt = fitting.go();
+    if (LOWMEM) await opt;
     let m = measure();
     await pages.render(browser, E);
     const o = await opt;

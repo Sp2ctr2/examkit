@@ -339,6 +339,7 @@ $('#autoBtn').onclick = () => runStep('auto');
 async function runStep(step, args = []) {
   if (!S.cur) return;
   try {
+    if (S.upP) { toast('업로드가 끝나면 시작합니다'); await S.upP; }
     if (S.dirty) await save();
     const j = await api(ex('/run'), J('POST', { step, args }));
     S.job = j; showJob(j); renderPipeline(); poll(j.id, 0);
@@ -434,13 +435,21 @@ function renderSrc() {
   $$('#pageGrid [data-edit]').forEach((a) => (a.onclick = (e) => { e.stopPropagation(); S.page = +a.dataset.edit; goTab('edit'); }));
 }
 $$('#srcView button').forEach((b) => (b.onclick = () => { S.srcView = b.dataset.s; renderSrc(); }));
-async function upload(files) {
+function upload(files) {
+  /* one upload at a time; 자동 처리 / 실행 started meanwhile waits for it (S.upP) */
+  const p = (S.upP || Promise.resolve()).then(() => upload1(files));
+  S.upP = p.finally(() => { if (S.upP === q) S.upP = null; }); const q = S.upP;
+  return p;
+}
+async function upload1(files) {
   if (!files.length) return;
   if (!S.cur) return toast('먼저 시험을 만들거나 고르세요', { bad: true });
   if (DEMO) return fail(new Local(LOCAL_ONLY));
-  let n = 0;
-  for (const f of files) {
+  let n = 0, i = 0;
+  for (let f of files) {
+    toast(`올리는 중 ${++i}/${files.length} · ${f.name}`);
     try {
+      if (window.EKLocal) f = await window.EKLocal.prepareFile(f);      // in-browser engine: HEIC -> JPEG, huge photos scaled
       const r = await fetch(`${API}/api/exams/${enc(S.cur)}/upload`, { method: 'POST', headers: authH({ 'X-Filename': enc(f.name) }), body: f });
       if (!r.ok) throw new Error((await r.json()).error);
       n++;
@@ -889,6 +898,35 @@ $('#newTitle').addEventListener('input', (e) => {
 $('#newName').addEventListener('input', (e) => (e.target.dataset.auto = '0'));
 $('#newProfile').onchange = (e) => ($('#newProfileDesc').textContent = S.profiles.find((p) => p.name === e.target.value)?.desc || '');
 $('#newExamBtn').onclick = openNew; $('#emptyNew').onclick = openNew;
+
+/* ================================================================ engine in this browser: sample, backup */
+async function trySample() {
+  try {
+    const have = new Set((await api('exams')).exams.map((x) => x.name));
+    let name = '샘플-시험', k = 2; while (have.has(name)) name = `샘플-시험-${k++}`;
+    await api('exams', J('POST', { name, title: '샘플 시험', profile: 'a4-2col' }));
+    S.tab = 'src'; await loadExams(name);
+    const b = await (await fetch('sample.jpg')).blob();
+    await upload([new File([b], 'sample.jpg', { type: 'image/jpeg' })]);
+    await runStep('auto');
+  } catch (e) { fail(e); }
+}
+$('#emptySample').onclick = trySample;
+$('#backupBtn').addEventListener('click', (e) => { if (!S.exams || !S.exams.length) { e.preventDefault(); toast('백업할 시험이 없습니다'); } });
+$('#restoreBtn').onclick = () => $('#restoreFile').click();
+$('#restoreFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const r = await api('restore', { method: 'POST', body: f });
+    await loadExams(r.added[0] || S.cur); toast(r.added.length ? `${r.added.length}개 시험을 복원했습니다` : '복원할 시험이 없습니다');
+  } catch (err) { fail(err); }
+};
+async function storeInfo() {
+  try {
+    const q = await navigator.storage.estimate();
+    $('#storeInfo').textContent = `이 기기의 브라우저에 저장 · ${(q.usage / 1e6).toFixed(0)} MB 사용`;
+  } catch (e) { /* not available */ }
+}
 $('#newDlg').addEventListener('close', async () => {
   if ($('#newDlg').returnValue !== 'ok') return;
   const f = $('#newForm');
@@ -957,6 +995,11 @@ $('#logoutBtn').onclick = async () => { await fetch(API + '/api/logout', { metho
 
 /* ================================================================ boot */
 (async function boot() {
+  if (window.EKLocal && !DEMO) {                          // engine in this browser (no server): start it first
+    try { await window.EKLocal.start(); } catch (e) { return; }
+    $('#localBox').hidden = false; $('#emptySample').hidden = false; $('#emptyNote').hidden = false;
+    storeInfo(); setInterval(storeInfo, 60000);
+  } else if (!DEMO) $('#localBox').hidden = false;
   S.me = DEMO ? { users: false } : await api('me').catch(() => ({ users: false }));
   if (S.me.users) {
     if (!S.me.signup) $('#lgSwitch').hidden = true;

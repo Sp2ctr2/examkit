@@ -9,6 +9,17 @@ from geom import K, Y, PW, PROFILE
 CFG = G.CFG
 from pathlib import Path as _P
 def _uri(p): return _P(os.path.abspath(p)).as_uri()      # proper file URL, also for drive-letter paths
+# in the browser (Pyodide) the fonts come from the npm packages on jsDelivr (the same packages `ek setup`
+# puts in vendor/) and the page's pictures are files the page asks the engine for (ek-file:)
+WEB = sys.platform == 'emscripten'
+VENDOR_CDN = {'hanb': '@noonnu/han-batang@0.1.0', 'hdot': '@noonnu/hcr-dotum@0.1.0', 'fmj': '@fontsource/nanum-myeongjo@5.3.0',
+              'fgt': '@fontsource/nanum-gothic@5.3.0', 'fnserif': '@fontsource/noto-serif-kr@5.3.1', 'fnsans': '@fontsource/noto-sans-kr@5.3.1',
+              'ftinos': '@fontsource/tinos@5.3.0', 'farimo': '@fontsource/arimo@5.3.0', 'katex': 'katex@0.19.1'}
+def _vendor(rel):
+    if WEB: d, rest = rel.split('/', 1); return f'https://cdn.jsdelivr.net/npm/{VENDOR_CDN[d]}/{rest}'
+    return _uri(B + '/' + rel)
+def _has(rel): return WEB or os.path.exists(f'{B}/{rel}')
+def _file(rel): return 'ek-file:' + rel if WEB else _uri(W + '/' + rel)
 CIR = "①②③④⑤"
 CORR = json.load(open(W + "/corr.json")) if os.path.exists(W + "/corr.json") else {}
 
@@ -21,6 +32,15 @@ def _math_html(tex):
         import atexit
         atexit.register(lambda: json.dump(_MATH['cache'], open(p, 'w')))
     c = _MATH['cache']
+    if tex not in c and WEB:                              # browser: KaTeX loaded next to the engine
+        import js
+        from pyodide.ffi import to_js
+        try:
+            c[tex] = str(js.katex.renderToString(tex, to_js(dict(output='html', throwOnError=True, displayMode=False, strict='ignore'),
+                                                             dict_converter=js.Object.fromEntries)))
+        except Exception as e:
+            c[tex] = '<span class="matherr" title="' + H.escape(str(e)) + '">' + H.escape(tex) + '</span>'
+            print(f'[math] TeX error in ${tex}$', file=sys.stderr)
     if tex not in c:
         import subprocess
         if _MATH['proc'] is None:
@@ -241,7 +261,7 @@ def img(n, x0, y0, x1, y1, clean=(), name=None, black=40, white=None, pad=6, dst
     fn = name or f'p{n}_{x0}_{y0}.png'; cv2.imwrite(W + '/img/' + fn, crop)
     mask(n, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
     dx0, dy0, dx1, dy1 = dst or (x0, y0, x1, y1)
-    return (f'<img class="pic" src="{_uri(W + '/img/' + fn)}" style="position:absolute;left:{dx0}px;top:{Y(dy0):.1f}px;'
+    return (f'<img class="pic" src="{_file('img/' + fn)}" style="position:absolute;left:{dx0}px;top:{Y(dy0):.1f}px;'
             f'width:{dx1-dx0}px;height:{(dy1-dy0)*K:.1f}px">')
 
 def blank(x0, x1, y, bw=1.6):
@@ -517,7 +537,7 @@ document.querySelectorAll('.ln').forEach(function(el){if(!el.querySelector('.mth
  function bl(node){var p=document.createElement('span');p.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline';node.insertBefore(p,node.firstChild);var y=p.getBoundingClientRect().top-node.getBoundingClientRect().top;p.remove();return y;}
  var ref=el.cloneNode(false);ref.textContent='가';ref.style.visibility='hidden';el.parentNode.appendChild(ref);
  var d=(bl(el)-bl(ref))/Z;ref.remove();if(Math.abs(d)>0.5){el.style.top=(parseFloat(el.style.top)-d)+'px';}});
-if(location.hash=='#raw'){document.querySelectorAll('.ln').forEach(function(el){el.style.letterSpacing='0px';el.style.wordSpacing='0px';el.querySelectorAll('span').forEach(function(s){s.style.letterSpacing='0px';});});document.body.dataset.ready=1;return;}
+if(location.hash=='#raw'||window.EK_RAW){document.querySelectorAll('.ln').forEach(function(el){el.style.letterSpacing='0px';el.style.wordSpacing='0px';el.querySelectorAll('span').forEach(function(s){s.style.letterSpacing='0px';});});document.body.dataset.ready=1;return;}
 function fitw(el,w){var ls0=parseFloat(getComputedStyle(el).letterSpacing)||0;var ws0=parseFloat(el.style.wordSpacing)||0;el.style.wordSpacing='0px';var nat=el.getBoundingClientRect().width;
 var t=el.textContent;var s=(t.match(/[ \u00a0]/g)||[]).length;var n=t.length;var fs=parseFloat(el.style.fontSize);
 if(s>0){var ws=(w-nat)/s/Z;if(ws>-0.2*fs&&ws<1.3*fs){el.style.wordSpacing=ws+'px';for(var k=0;k<4;k++){var cur=el.getBoundingClientRect().width;if(Math.abs(cur-w)<0.3)break;ws+=(w-cur)/s/Z;el.style.wordSpacing=ws+'px';}return;}}
@@ -572,7 +592,7 @@ def page_html(pages):
             + (f'.pg{{font-family:{font_family(PROFILE["fonts"]["body"])},serif}}' if PROFILE.get('fonts', {}).get('body') else '')
             + (f'.pg .ln:not(.g):not(.gb):not(.ttl2),.pg .ln:not(.g):not(.gb):not(.ttl2) :not(.katex):not(.katex *){{font-family:{font_family(os.environ["FONT_OVERRIDE"])},serif!important}}' if os.environ.get('FONT_OVERRIDE') else ''))
     head = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{CFG.get("title", "exam")}</title>'
-            + ''.join(f'<link rel="stylesheet" href="{_uri(B + "/" + c)}">' for _, cs in FONTS.values() for c in cs if os.path.exists(f'{B}/{c}'))
-            + (f'<link rel="stylesheet" href="{_uri(B + "/katex/dist/katex.min.css")}">' if os.path.exists(f'{B}/katex') else '') +
+            + ''.join(f'<link rel="stylesheet" href="{_vendor(c)}">' for _, cs in FONTS.values() for c in cs if _has(c))
+            + (f'<link rel="stylesheet" href="{_vendor("katex/dist/katex.min.css")}">' if _has('katex') else '') +
             f'<style>{CSS}{pcss}</style></head><body>')
     return head + "".join(f'<section class="page"><div class="pg">{p}</div></section>' for p in pages) + (FIT % G.ZOOM) + '</body></html>'

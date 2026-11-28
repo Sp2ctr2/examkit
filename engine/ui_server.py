@@ -23,6 +23,7 @@ CORS = [o.strip().rstrip('/') for o in os.environ.get('EK_CORS', '').split(',') 
 pos = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in ('--port', '--host', '--add-user'))]
 ROOT = os.path.abspath(pos[0] if pos else os.environ.get('EXAMKIT_WORK', os.path.join(os.getcwd(), 'WORK')))
 os.makedirs(ROOT, exist_ok=True)
+import datasync; datasync.restore(ROOT)                  # free hosts with a wiped disk: data kept in a private dataset
 USERS = '--users' in args or os.environ.get('EK_USERS') == '1'
 SIGNUP = '--no-signup' not in args
 CUR = threading.local()                                  # per request: .user, .root
@@ -272,6 +273,10 @@ def guides(d, n):
     return dict(left=left, right=right, tabs=clusters(tabs, 1))
 
 
+# jobs that may run at once (the rest wait their turn): a small server (512 MB) runs one at a time
+SLOTS = threading.Semaphore(max(1, int(os.environ.get('EK_RUNNING', '2') or 2)))
+
+
 def run_job(name, step, extra):
     d = exam_dir(name)
     if step not in STEPS: raise ValueError(step)
@@ -284,13 +289,23 @@ def run_job(name, step, extra):
         cmd = [ek_cmd()[0] if os.name == 'nt' else 'bash', '-c', f'"{k_}" warp "{d_}" {n}{dw}']
     f = open(log, 'w')
     kw = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
-    proc = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d, **kw)
     job = dict(id=jid, exam=name, step=step, cmd=' '.join(os.path.basename(c) if c.endswith('ek') else c for c in cmd if not c.lower().endswith(('bash', 'bash.exe'))),
-               log=log, start=time.time(), end=None, code=None, proc=proc, root=uroot())
+               log=log, start=time.time(), end=None, code=None, proc=None, cancel=False, root=uroot())
     with JLOCK: JOBS[jid] = job
 
     def wait():
-        job['code'] = proc.wait(); job['end'] = time.time(); f.close()
+        if not SLOTS.acquire(blocking=False):
+            f.write('대기 중 — 앞의 작업이 끝나면 시작합니다\n'); f.flush()
+            SLOTS.acquire()
+        try:
+            if job['cancel']: return
+            f.seek(0); f.truncate()
+            job['start'] = time.time(); job['proc'] = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=d, **kw)
+            job['code'] = job['proc'].wait()
+        finally:
+            SLOTS.release()
+            if job['code'] is None: job['code'] = -1
+            job['end'] = time.time(); f.close()
     threading.Thread(target=wait, daemon=True).start()
     return job
 
@@ -298,6 +313,10 @@ def run_job(name, step, extra):
 def stop_job(j):
     p = j['proc']
     if j['code'] is not None: return
+    if p is None:                                           # still waiting for a slot: never starts
+        j['cancel'] = True
+        with open(j['log'], 'a', encoding='utf-8') as f: f.write('\n[중지됨]\n')
+        return
     try:
         if os.name == 'nt': subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], capture_output=True)
         else:
@@ -500,7 +519,7 @@ class H(BaseHTTPRequestHandler):
                 if os.path.basename(os.path.dirname(c)).startswith('.'): continue
                 try: out.append(exam_info(os.path.basename(os.path.dirname(c))))
                 except Exception: pass
-            return self.send(200, dict(root=f'{CUR.user} 작업 폴더' if USERS else ROOT, exams=out))
+            return self.send(200, dict(root=f'{CUR.user} 작업 폴더' if USERS else (os.environ.get('EK_ROOT_LABEL') or ROOT), exams=out))
         if P == ['exams'] and m == 'POST':
             j = self.json_body(); name = j.get('name', '').strip()
             if not NAME_RE.match(name): raise ValueError('이름은 한글/영문/숫자/-/_/공백, 60자 이내')
@@ -512,6 +531,37 @@ class H(BaseHTTPRequestHandler):
                 c = json.load(open(d + '/config.json', encoding='utf-8')); c['title'] = j['title']
                 json.dump(c, open(d + '/config.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
             return self.send(200, exam_info(name))
+        if P == ['backup'] and m == 'GET':                         # every exam of this person, one ZIP
+            import io, zipfile
+            buf = io.BytesIO(); root = uroot()
+            with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+                for c in glob.glob(root + '/*/config.json'):
+                    ed = os.path.dirname(c)
+                    if os.path.basename(ed).startswith('.'): continue
+                    for r_, ds, fs in os.walk(ed):
+                        ds[:] = [x for x in ds if x not in ('__pycache__', '.fontfit_bak')]
+                        for f_ in fs:
+                            if f_.startswith('.ui_job_'): continue
+                            z.write(os.path.join(r_, f_), os.path.relpath(os.path.join(r_, f_), root))
+            return self.send(200, buf.getvalue(), 'application/zip', {'Content-Disposition': "attachment; filename*=UTF-8''" +
+                                                                       urllib.parse.quote(time.strftime('examkit-백업-%Y%m%d.zip'))})
+        if P == ['restore'] and m == 'POST':                        # a backup ZIP: its exams are added (never overwritten)
+            import io, zipfile
+            root = uroot(); added = []
+            with zipfile.ZipFile(io.BytesIO(self.body())) as z:
+                names = sorted({n.split('/')[0] for n in z.namelist() if n.endswith('/config.json') and n.count('/') == 1})
+                for nm in names:
+                    if not NAME_RE.match(nm): continue
+                    to, k = nm, 2
+                    while os.path.exists(os.path.join(root, to)): to = f'{nm}-{k}'; k += 1
+                    for n_ in z.namelist():
+                        if not n_.startswith(nm + '/') or n_.endswith('/'): continue
+                        rel = n_[len(nm) + 1:]
+                        if '..' in rel.split('/') or rel.startswith('/'): continue
+                        dst = os.path.join(root, to, rel); os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        open(dst, 'wb').write(z.read(n_))
+                    added.append(to)
+            return self.send(200, dict(ok=True, added=added))
         if not P or P[0] != 'exams' or len(P) < 2: raise FileNotFoundError('/'.join(P))
         name = P[1]; d = exam_dir(name); R = P[2:]
         if not R and m == 'DELETE':                     # moved to <root>/.trash, not destroyed
@@ -648,6 +698,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     srv = ThreadingHTTPServer((HOST, PORT), H)
+    datasync.start(ROOT)
     print(f'examkit UI: http://{HOST}:{PORT}/   (work root {ROOT}{", 계정 사용" if USERS else ""})', flush=True)
     try: srv.serve_forever()
     except KeyboardInterrupt: pass

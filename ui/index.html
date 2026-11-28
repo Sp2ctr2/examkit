@@ -27,6 +27,7 @@
         <div class="menu-h">화면</div>
         <div class="seg block" id="themeSeg"><button data-th="system">시스템</button><button data-th="light">라이트</button><button data-th="dark">다크</button></div>
         <button class="mi" id="shortcutsBtn">단축키<kbd>?</kbd></button>
+        <div id="localBox" hidden><hr><div class="menu-h" id="storeInfo">이 기기의 브라우저에 저장</div><a class="mi" id="backupBtn" href="/api/backup">전체 백업 (ZIP)</a><button class="mi" id="restoreBtn">백업에서 복원</button><input type="file" id="restoreFile" accept=".zip,application/zip" hidden></div>
         <div id="userBox" hidden><hr><div class="menu-h" id="userName"></div><button class="mi" id="logoutBtn">로그아웃</button></div>
       </div>
     </div>
@@ -54,7 +55,7 @@
 
     <section class="panel" id="tab-src">
       <div class="toolbar">
-        <label class="btn" id="addFiles"><input type="file" id="fileSrc" multiple accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp,.tif,.tiff,.bmp,.pdf,application/pdf" hidden>파일 추가</label>
+        <label class="btn" id="addFiles"><input type="file" id="fileSrc" multiple accept="image/*,.pdf,application/pdf" hidden>파일 추가</label>
         <span class="hint">사진·스캔·PDF를 끌어다 놓아도 됩니다</span>
         <span class="grow"></span>
         <div class="seg" id="srcView"><button data-s="scan" class="on">펴진 쪽</button><button data-s="photo">원본 사진</button></div>
@@ -163,7 +164,8 @@
     <div class="empty" id="emptyState">
       <div class="empty-body">
         <h2>시험지 사진을 원본 양식 그대로, 깨끗한 PDF로</h2>
-        <button class="btn primary" id="emptyNew">새 시험 만들기</button>
+        <div class="empty-acts"><button class="btn primary" id="emptyNew">새 시험 만들기</button><button class="btn" id="emptySample" hidden>샘플 사진으로 해보기</button></div>
+        <p class="empty-note" id="emptyNote" hidden>사진은 서버로 보내지지 않고 이 기기 안에서 처리·저장됩니다</p>
       </div>
     </div>
     <div class="dropcover" id="dropCover" hidden><span>여기에 놓으면 이 시험에 추가됩니다</span></div>

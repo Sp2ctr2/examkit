@@ -36,7 +36,7 @@ def evaluate(tpl, base, idx, spb, ls, ws, ob, no, lo, hi):
     if (np.diff(pos) < -40).any(): return (-9, 0)
     pos = pos - min(0, pos.min())
     L = int(np.ceil((pos + lens).max()) + 2)
-    p = np.rint(pos).astype(np.int64)                       # == int(round(.)) per glyph (half to even)
+    p = np.rint(pos).astype(np.intp)                        # == int(round(.)) per glyph (half to even); intp: 32-bit in the browser
     # glyph columns are integer pixel counts -> the sum is exact in any order (== the per-glyph += loop)
     tp = np.bincount(p[sid] + within, weights=vals, minlength=L).astype(np.float32)
     tp = blur(tp)
@@ -53,7 +53,7 @@ def evaluate(tpl, base, idx, spb, ls, ws, ob, no, lo, hi):
 def fit(job):
     """grid search of one line: job = (key, slices, base, idx, spb, ob, lo, hi, nsp, lsmin) -> (key, best)"""
     key, slices, base, idx, spb, ob, lo, hi, nsp, lsmin = job
-    lens = np.array([len(sl) for sl in slices], np.int64)
+    lens = np.array([len(sl) for sl in slices], np.intp)
     vals = np.concatenate(slices) if len(slices) else np.zeros(0, np.float32)
     sid = np.repeat(np.arange(len(slices)), lens)
     within = np.arange(len(vals)) - np.repeat(np.cumsum(lens) - lens, lens)

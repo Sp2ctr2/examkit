@@ -41,8 +41,9 @@ def prefetch(ns):
     """start reading + analysing the scans of pages ns in background threads (OpenCV runs outside the GIL)"""
     ns=[n for n in ns if n not in _c and n not in _fut and os.path.exists(R+f'w{n}.png')]
     if not ns: return
-    from concurrent.futures import ThreadPoolExecutor
     import par
+    if par.workers()<2: return                # one at a time (EK_JOBS=1, the browser): read when needed
+    from concurrent.futures import ThreadPoolExecutor
     ex=ThreadPoolExecutor(min(len(ns),par.workers()))
     for n in ns: _fut[n]=ex.submit(_ink,n)
     ex.shutdown(wait=False)

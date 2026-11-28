@@ -45,6 +45,7 @@ if [ "$cmd" = profiles ]; then for f in "$KIT"/profiles/*.json; do printf '%-16s
 if [ "$cmd" = selftest ]; then exec "$PY" "$KIT/engine/selftest.py" "$@"; fi
 if [ "$cmd" = ui ]; then exec "$PY" "$KIT/engine/ui_server.py" "$@"; fi
 if [ "$cmd" = uidemo ]; then exec "$PY" "$KIT/engine/ui_demo.py" "$@"; fi
+if [ "$cmd" = webbuild ]; then exec "$PY" "$KIT/engine/webbuild.py" "$@"; fi
 if [ "$cmd" = uitest ]; then exec node "$KIT/engine/uitest.js" "$@"; fi
 if [ "$cmd" = usertest ]; then exec "$PY" "$KIT/engine/usertest.py" "$@"; fi
 export EXAM="$(apath "$1")"; shift || true

@@ -14,25 +14,21 @@ examkit/ek auto WORK/수학              # 2회차: 빌드 → 엄격 QA → out
 examkit/ek selftest                    # 엔진 자체 점검 (SELFTEST PASS 여야 함)
 ```
 
-## 웹사이트로 쓰기 (휴대폰·태블릿·PC 어디서나)
+## 웹사이트로 쓰기 — 설치·서버 없이, 휴대폰·태블릿·PC 어디서나
 
-사이트: **https://sp2ctr2.github.io/examkit/**  — 화면(`site/`)은 GitHub Pages, 처리 엔진은 클라우드 서버(Docker)에서 돈다.
-서버 주소가 `site/config.js`에 들어가기 전까지 사이트는 샘플 3개를 보여주는 읽기 전용 모드다.
+**https://sp2ctr2.github.io/examkit/**
 
-1. **서버 만들기** (한 번) — 둘 중 하나
-   * Render: https://render.com/deploy?repo=https://github.com/Sp2ctr2/examkit → GitHub로 로그인 → *Apply*.
-     `render.yaml`대로 2 GB 서버 + 5 GB 디스크(`/data`, 시험·계정 저장)가 만들어진다. 512 MB 요금제는 사진 펴기·PDF 렌더에 모자란다.
-   * Fly.io: `fly launch --copy-config --no-deploy && fly volumes create examkit_data --size 5 && fly deploy`
-     (안 쓸 때 자동으로 꺼져 요금이 적다. 첫 요청은 몇 초 늦음)
-2. **사이트에 서버 주소 넣기** — `site/config.js`를 GitHub에서 고쳐 커밋:
-   `window.EK_API = 'https://examkit-xxxx.onrender.com';` → 1분 뒤 사이트가 로그인 화면으로 바뀐다.
-3. 접속 → **계정 만들기** → 새 시험 → 사진 찍어 올리기(휴대폰은 카메라 바로 열림) → **자동 처리**.
-   사람마다 따로 저장되고, 시험 목록·이미지·파일·작업이 **본인 것만** 보인다.
+* 엔진 전체(Python·OpenCV·글자 인식 모델·조판)가 **브라우저 안에서** 돈다(WebAssembly). 서버가 없어 무료이고,
+  사진을 어디에도 올리지 않는다. 시험은 **그 기기의 브라우저에만** 저장되므로 사람마다 자기 것만 보인다.
+* 처음 열 때 엔진(약 30 MB)을 한 번 내려받고, 다음부터는 바로 열린다. 휴대폰 사진 한 장: 자동 처리 약 20초, PDF 약 15초(PC 기준).
+* 새 시험 → 사진 찍기/고르기(아이폰 HEIC도 됨) 또는 PDF → **자동 처리** → 검수 → **실행 › PDF 만들기** → 결과에서 PDF 내려받기.
+  처음이면 **샘플 사진으로 해보기**.
+* 메뉴(⚙)의 **전체 백업 (ZIP)** / **백업에서 복원**: 다른 기기로 옮기거나, 브라우저 데이터를 지우기 전에.
+* 직접 올리기: `examkit/ek webbuild <폴더>` → 정적 파일(아무 웹 호스팅). 이 저장소는 `site/`를 GitHub Pages로 배포한다.
+* 조판 화면은 Chromium 대신 브라우저가 직접 그린다(`web/painter.js`, Chromium 스크린샷과 2 px 이내 일치).
+  같은 방식을 PC에서 확인: `EK_PAINT=1 examkit/ek build <dir>`.
 
-서버 설정(환경 변수): `EK_CORS`(사이트 주소, 기본 `https://sp2ctr2.github.io`), `EK_JOBS`(동시 작업 수, 기본 2),
-`EK_EXTRA=--no-signup`(계정 만들기 끄기 — 이후 `ek ui /data --add-user 이름`으로 관리자가 추가).
-로그인은 토큰(Authorization 헤더)이라 Safari처럼 다른 사이트 쿠키를 막는 브라우저에서도 된다.
-직접 돌리기: `docker build -t examkit . && docker run -p 8765:8765 -v examkit:/data -e EK_CORS=https://sp2ctr2.github.io examkit`.
+서버로 여러 사람이 함께 쓰는 방식(선택): `ek ui WORK --users` 또는 Docker(`Dockerfile`, `EK_LOWMEM=1`이면 512 MB 서버).
 
 ## 설치 (Linux · macOS · Windows)
 

@@ -1,0 +1,460 @@
+"""examkit in the browser: the engine and the UI's API inside Pyodide (a web worker), no server.
+
+The page (web/local.js) starts a worker (web/worker.js) that loads Python + numpy + OpenCV, unpacks this
+engine to /kit and keeps the exams in /work (saved in the browser's IndexedDB).  The UI talks to it with
+the same /api/... requests it sends to `ek ui` (a service worker hands them over), answered here by
+ui_server's own request handler.  What the server ran as processes runs here in the one interpreter:
+
+  * engine scripts (warp.py, layout.py, ...) run in-process with the arguments and EXAM they get from `ek`
+    (inproc); the engine's modules are imported fresh for every run, as in a new process;
+  * the steps of the `ek` script (ek_step: warp ... build, auto) and fit.js's build loop (fit) are ported
+    below, step for step;
+  * a page render is asked of the page (js.ekRender): it lays exam.html out in a hidden frame and draws
+    the pages with web/painter.js -> r*.png / m*.png, chars.json / boxes.json, the PDF and the JPGs;
+  * the OCR model runs in onnxruntime-web (js.ekInfer), which only answers asynchronously: a step that
+    reads text runs, collects the lines it could not read yet (ppocr: _ekweb.PENDING), its files are put
+    back, the model reads the lines, and the step runs again until nothing is missing (model_step).
+"""
+import os, sys, io, re, json, glob, time, types, runpy, shutil, asyncio, traceback
+
+ENG = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(ENG)
+WORK = os.environ.get('EK_WORK', '/work')
+os.environ.update(EK_JOBS='1', PYTHONUTF8='1', EK_ROOT_LABEL='이 기기의 브라우저에 저장')
+os.makedirs(WORK, exist_ok=True)
+if ENG not in sys.path: sys.path.insert(0, ENG)
+
+import js
+from pyodide.ffi import to_js
+
+_ekweb = sys.modules.get('_ekweb') or types.ModuleType('_ekweb')
+_ekweb.__dict__.setdefault('CACHE', {}); _ekweb.__dict__.setdefault('PENDING', {})
+sys.modules['_ekweb'] = _ekweb
+KEEP = {'webrt', 'ui_server', 'datasync'}
+
+
+def _jsobj(d):
+    return to_js(d, dict_converter=js.Object.fromEntries)
+
+
+def persist():
+    try: js.ekPersist()
+    except Exception: pass
+
+
+# ------------------------------------------------------------------ engine scripts in this interpreter
+def _purge():
+    """forget the engine's and the exam's own modules (p1.py ...): the next run imports them afresh"""
+    for k, m in list(sys.modules.items()):
+        f = getattr(m, '__file__', None) or ''
+        if k not in KEEP and (f.startswith(ENG + '/') or f.startswith(WORK + '/')): del sys.modules[k]
+
+
+def inproc(script, args=(), exam=None, out=None, env=None, code=None):
+    """`python3 engine/<script> args` (or `python3 -c code`) with EXAM=exam -> (exit code, output).
+    out: a file to write to (else the output is returned)."""
+    import atexit
+    saved = (sys.argv[:], sys.path[:], dict(os.environ), sys.stdout, sys.stderr, os.getcwd())
+    buf = out if out is not None else io.StringIO()
+    rc = 0
+    _purge()
+    try:
+        if exam: os.environ['EXAM'] = exam
+        if env: os.environ.update({k: str(v) for k, v in env.items()})
+        sys.path[:0] = [ENG] + ([exam] if exam else [])
+        sys.argv = [os.path.join(ENG, script) if script else '-c'] + [str(a) for a in args]
+        sys.stdout = sys.stderr = buf
+        if exam and os.path.isdir(exam): os.chdir(exam)
+        try:
+            if code is not None: exec(compile(code, '<string>', 'exec'), {'__name__': '__main__'})
+            else: runpy.run_path(sys.argv[0], run_name='__main__')
+        except SystemExit as e:
+            if e.code is None or e.code == 0: rc = 0
+            elif isinstance(e.code, int): rc = e.code
+            else: print(e.code); rc = 1
+        except Exception:
+            traceback.print_exc(); rc = 1
+        try: atexit._run_exitfuncs()                   # build.py saves its math cache at exit
+        except Exception: traceback.print_exc()
+        atexit._clear()
+    finally:
+        try: buf.flush()
+        except Exception: pass
+        sys.argv, sys.stdout, sys.stderr = saved[0], saved[3], saved[4]
+        sys.path[:] = saved[1]; os.environ.clear(); os.environ.update(saved[2])
+        try: os.chdir(saved[5])
+        except OSError: os.chdir('/')
+    return rc, (buf.getvalue() if out is None else None)
+
+
+class _Proc:                                            # what ui_server reads from subprocess.run()
+    def __init__(self, rc, out): self.returncode, self.stdout, self.stderr = rc, out, ''
+
+
+class FakeSubprocess:
+    """ui_server calls `python3 geom.py`, `python3 -c ...` and `ek new` with subprocess.run: run them here"""
+    PIPE = DEVNULL = STDOUT = -1
+
+    @staticmethod
+    def run(cmd, env=None, capture_output=False, text=False, cwd=None, check=False, **kw):
+        cmd = [str(c) for c in cmd]; env = env or {}
+        exam = env.get('EXAM')
+        if len(cmd) >= 3 and cmd[1] == '-c': rc, out = inproc(None, (), exam, code=cmd[2])
+        elif len(cmd) >= 2 and cmd[1].endswith('.py'): rc, out = inproc(os.path.basename(cmd[1]), cmd[2:], exam)
+        elif any(c.endswith('/ek') or c == 'ek' for c in cmd):
+            i = next(i for i, c in enumerate(cmd) if c.endswith('/ek') or c == 'ek')
+            step, rest = cmd[i + 1], cmd[i + 2:]
+            if step != 'new': raise ValueError('not here: ' + step)
+            rc, out = ek_new(rest[0], rest[1] if len(rest) > 1 else 'a4-2col')
+        else: raise OSError('no processes in the browser: ' + ' '.join(cmd))
+        return _Proc(rc, out if text or capture_output else out)
+
+
+def ek_new(d, profile='a4-2col'):
+    if not os.path.exists(f'{KIT}/profiles/{profile}.json'): return 1, f'unknown profile {profile}'
+    src = KIT + '/template'
+    for r, ds, fs in os.walk(src):
+        t = os.path.join(d, os.path.relpath(r, src)); os.makedirs(t, exist_ok=True)
+        for f in fs:
+            if not os.path.exists(os.path.join(t, f)): shutil.copy(os.path.join(r, f), os.path.join(t, f))
+    os.makedirs(d + '/src', exist_ok=True)
+    c = json.load(open(d + '/config.json', encoding='utf-8')); c['profile'] = profile
+    json.dump(c, open(d + '/config.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    return 0, f'created {d} (profile {profile})'
+
+
+# ------------------------------------------------------------------ OCR model through the page
+def _snapshot(d):
+    """the small files a step may rewrite (not src/, scan/, out/)"""
+    snap = {}
+    for r, ds, fs in os.walk(d):
+        rel = os.path.relpath(r, d)
+        if rel.split(os.sep)[0] in ('src', 'scan', 'out', 'img'): ds[:] = []; continue
+        for f in fs:
+            p = os.path.join(r, f)
+            try:
+                if os.path.getsize(p) <= 4 << 20: snap[p] = open(p, 'rb').read()
+            except OSError: pass
+    return snap
+
+
+def _restore(d, snap):
+    for r, ds, fs in os.walk(d):
+        rel = os.path.relpath(r, d)
+        if rel.split(os.sep)[0] in ('src', 'scan', 'out', 'img'): ds[:] = []; continue
+        for f in fs:
+            p = os.path.join(r, f)
+            if p not in snap and os.path.getsize(p) <= 4 << 20: os.remove(p)
+    for p, b in snap.items():
+        os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'wb').write(b)
+
+
+async def _read_pending():
+    import numpy as np
+    items = list(_ekweb.PENDING.items()); _ekweb.PENDING.clear()
+    for i in range(0, len(items), 24):
+        part = items[i:i + 24]
+        res = await js.ekInfer(to_js([memoryview(x.ravel().view(np.uint8)) for _, x in part]), to_js([int(x.shape[3]) for _, x in part]))
+        b = lambda v: bytes(v.to_py())
+        for (k, _), r in zip(part, res):
+            _ekweb.CACHE[k] = (np.frombuffer(b(r.idx), np.int32).copy(), np.frombuffer(b(r.conf), np.float32).copy(),
+                               int(r.t), np.frombuffer(b(r.top), np.int32).copy(), np.frombuffer(b(r.topp), np.float32).copy())
+    if len(_ekweb.CACHE) > 6000:                           # keep the cache bounded (an exam reads a few hundred lines)
+        for k in list(_ekweb.CACHE)[:3000]: del _ekweb.CACHE[k]
+
+
+async def model_step(script, args, d, log, env=None):
+    """run a step that may read text with the OCR model until every line it asks for has been read"""
+    out = ''
+    for rnd in range(6):
+        snap = _snapshot(d); _ekweb.PENDING.clear()
+        rc, out = inproc(script, args, d, env=env)
+        if not _ekweb.PENDING: break
+        _restore(d, snap)
+        n = len(_ekweb.PENDING)
+        log.write(f'(글자 인식: {n}줄)\n'); log.flush()
+        await _read_pending()
+    log.write(out); log.flush()
+    return rc
+
+
+# ------------------------------------------------------------------ renders through the page
+def _geom(d):
+    return json.load(open(d + '/geom.json'))
+
+
+async def render(d, mode='render', pdf=None, nums=''):
+    """raw: r{i}.png + chars.json;  render: m{n}.png + boxes.json (+ PDF and page JPGs when pdf is given)"""
+    html = open(d + '/exam.html', encoding='utf-8').read()
+    G = _geom(d); cfg = json.load(open(d + '/config.json', encoding='utf-8'))
+    files = {}
+    for rel in sorted(set(re.findall(r'ek-file:([^"\'\s)]+)', html))):
+        p = os.path.join(d, rel)
+        if os.path.exists(p): files[rel] = memoryview(open(p, 'rb').read())
+    req = dict(html=html, raw=mode == 'raw', dsf=G['dsf'], css=G['css'], paper=G['paper'], files=files, pdf=bool(pdf),
+               title=cfg.get('title') or 'exam')
+    res = await js.ekRender(_jsobj(req))
+    B = lambda v: bytes(v.to_py())
+    pages = [B(p) for p in res.pages]
+    if mode == 'raw':
+        for i, b in enumerate(pages): open(d + f'/r{i + 1}.png', 'wb').write(b)
+        open(d + '/chars.json', 'w').write(str(res.json))
+    else:
+        ns = [x for x in (nums or '').split(',') if x]
+        for i, b in enumerate(pages): open(d + f'/m{ns[i] if i < len(ns) else i + 1}.png', 'wb').write(b)
+        open(d + '/boxes.json', 'w').write(str(res.json))
+    if pdf:
+        os.makedirs(os.path.dirname(pdf), exist_ok=True)
+        open(pdf, 'wb').write(B(res.pdf))
+        return [B(j) for j in (res.jpgs or [])]
+    return None
+
+
+def _allpy(d, log, show, env=None):
+    rc, out = inproc('all.py', (), d, env=env)
+    open(d + '/all.log', 'w', encoding='utf-8').write(out)
+    if rc: log.write(out); log.flush(); raise StepFail(1)
+    if show:
+        for l in out.split('\n'):
+            if l.startswith('[p'): log.write(l + '\n')
+        log.flush()
+
+
+class StepFail(Exception):
+    def __init__(self, code): super().__init__(f'exit {code}'); self.code = code
+
+
+class Cancelled(Exception): pass
+
+
+async def fit(d, pdf, log, job=None):
+    """engine/fit.js: all.py -> raw render -> opt2.py -> render -> 3 x (measure.py, all.py, render)
+    -> measure.py -> all.py -> final render + PDF"""
+    _allpy(d, log, True)
+    await tick(job); await render(d, 'raw')
+    rc, out = inproc('opt2.py', (), d); log.write(out); log.flush()
+    if rc: raise StepFail(rc)
+    await tick(job); await render(d, 'render')
+    jpgs = None
+    for i in range(4):
+        await tick(job)
+        rc, out = inproc('measure.py', (), d)
+        ls = out.rstrip('\n').split('\n')
+        if ls and ls[-1]: log.write(ls[-1] + '\n'); log.flush()
+        _allpy(d, log, i == 3)
+        if i == 3: break
+        await render(d, 'render')
+    await tick(job)
+    jpgs = await render(d, 'render', pdf=pdf)
+    return jpgs
+
+
+async def tick(job):
+    persist()
+    await asyncio.sleep(0)                              # let the page's requests in between steps
+    if job and job.get('cancel'): raise Cancelled()
+
+
+# ------------------------------------------------------------------ the `ek` commands
+def _placeholders(d):
+    out = []
+    for p in sorted(glob.glob(d + '/c/p*.txt')):
+        t = open(p, encoding='utf-8').read()
+        if '«row' in t or '«OCR' in t or '[?점]' in t or ' ocr=1' in t: out.append(p)
+    return out
+
+
+def _scan_pages(d):
+    return sorted(int(m.group(1)) for p in glob.glob(d + '/scan/w*.png') for m in [re.fullmatch(r'w(\d+)\.png', os.path.basename(p))] if m)
+
+
+def _anchor(d):
+    rc, out = inproc(None, (), d, code='import geom;print(geom.ANCHOR)')
+    return out.strip()
+
+
+async def _need_pdf_tools(d):
+    if glob.glob(d + '/src/*.pdf') or glob.glob(d + '/src/*.PDF'):
+        await js.ekEnsure('pymupdf')
+
+
+async def do_build(d, log, args=(), job=None):
+    cfg = json.load(open(d + '/config.json', encoding='utf-8'))
+    name = args[0] if args else (cfg.get('title') or 'exam')
+    pdf = f'{d}/out/{name}.pdf'
+    jpgs = await fit(d, pdf, log, job)
+    for p in glob.glob(f'{d}/out/{glob.escape(name)}-*.jpg'): os.remove(p)
+    w = len(str(len(jpgs or [])))
+    for i, b in enumerate(jpgs or [], 1): open(f'{d}/out/{name}-{str(i).zfill(w)}.jpg', 'wb').write(b)
+    log.write(f'PDF: {pdf}\n──────── QA ────────\n'); log.flush()
+    await tick(job)
+    rc, _ = inproc('qa.py', (), d, out=log)
+    if rc == 0: log.write('QA PASS\n'); return 0
+    log.write(f'QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: {d}/qa_report.txt, 줄 비교: {d}/qa_lines.png)\n'); return 1
+
+
+async def ek_step(step, d, args, log, job=None):
+    """one `ek <step> <dir> args` -> exit code (written to log as ek would print it)"""
+    args = [str(a) for a in args]
+    if step in ('warp', 'rewarp'):
+        await _need_pdf_tools(d)
+    if step == 'warp': return inproc('warp.py', args, d, out=log)[0]
+    if step == 'rewarp':
+        n = str(int(args[0]))
+        rc = inproc('warp.py', [n], d, out=log)[0]
+        if rc or _anchor(d) == 'scan': return rc
+        await tick(job); return inproc('dewarp.py', [n], d, out=log)[0]
+    if step == 'dewarp': return inproc('dewarp.py', args, d, out=log)[0]
+    if step == 'layout': return await model_step('layout.py', args, d, log)
+    if step == 'ocr': return await model_step('ocr.py', args, d, log)
+    if step in ('tidy', 'grid', 'qa'): return inproc(step + '.py', args, d, out=log)[0]
+    if step == 'quick':
+        _allpy(d, log, True); await render(d, 'render'); return 0
+    if step == 'build': return await do_build(d, log, args, job)
+    if step == 'check':
+        pages = [int(a) for a in args] or _scan_pages(d)
+        for n in pages:
+            rc, out = inproc(None, (), d, code=f'import geom;print(len(geom.page_cols().get({n},geom.col_bounds()))-1)')
+            for c in range(int(out.strip() or 1)):
+                inproc('sheet.py', [n, c, f'{d}/sheet{n}_{c}.png'], d); await tick(job)
+        log.write('\n'.join(sorted(glob.glob(d + '/sheet*.png'))) + '\n'); return 0
+    if step == 'fontfit': return await fontfit(d, args, log, job)
+    if step == 'auto': return await auto(d, log, args, job)
+    raise ValueError(step)
+
+
+async def auto(d, log, args, job):
+    if not os.path.exists(d + '/config.json'): ek_new(d)
+    if not [p for p in glob.glob(d + '/src/*') if os.path.isfile(p)]:
+        log.write(f'사진/스캔/PDF를 {d}/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)\n'); return 1
+    if not os.path.exists(d + '/scan/w1.png'):
+        await _need_pdf_tools(d)
+        if inproc('warp.py', (), d, out=log)[0]:
+            log.write('warp 실패 쪽 있음 → corners.json 지정 후 다시 auto\n'); return 1
+        await tick(job)
+        if _anchor(d) != 'scan': inproc('dewarp.py', (), d, out=log); await tick(job)
+    lay = [n for n in _scan_pages(d) if not os.path.exists(d + f'/c/p{n}.txt')]
+    if lay:
+        if await model_step('layout.py', lay, d, log): return 1
+        await tick(job)
+    if any('«row' in open(p, encoding='utf-8').read() for p in glob.glob(d + '/c/p*.txt')):
+        await model_step('ocr.py', (), d, log); await tick(job)
+    rc, out = inproc('tidy.py', (), d)
+    ls = out.rstrip('\n').split('\n'); log.write((ls[-1] if ls else '') + '\n')
+    left = _placeholders(d)
+    if left:
+        log.write('검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):\n' + '\n'.join(left) + '\n')
+        inproc('grid.py', (), d); return 2
+    await tick(job)
+    return await do_build(d, log, args, job)
+
+
+async def fontfit(d, args, log, job):
+    """engine/fontfit.py with the raw render through the page"""
+    import importlib
+    _purge(); old = os.environ.get('EXAM'); os.environ['EXAM'] = d; sys.path[:0] = [d]
+    try:
+        ff = importlib.import_module('fontfit_lib')
+        cands = args or ff.candidates()
+    finally:
+        sys.path[:] = [p for p in sys.path if p != d]
+        if old is None: os.environ.pop('EXAM', None)
+        else: os.environ['EXAM'] = old
+    state = ff.begin()
+    try:
+        for f in cands:
+            env = dict(FONT_OVERRIDE=f, OPT2_LSMIN='-3')
+            _allpy(d, log, False, env=env)
+            await render(d, 'raw')
+            inproc('opt2.py', (), d, env=env)
+            log.write(ff.collect(f, state) + '\n'); log.flush()
+            await tick(job)
+    finally:
+        ff.end(state)
+    log.write(ff.report(cands, state)); return 0
+
+
+# ------------------------------------------------------------------ UI requests (ui_server's handler)
+U = None
+JOB_LOCK = None
+
+
+def _job_cmd(step, extra):
+    return ' '.join(['ek', step] + [str(a) for a in extra])
+
+
+def run_job(name, step, extra):
+    d = U.exam_dir(name)
+    if step not in U.STEPS: raise ValueError(step)
+    jid = f'{int(time.time() * 1000):x}'
+    log = d + f'/.ui_job_{jid}.log'
+    open(log, 'w').close()
+    job = dict(id=jid, exam=name, step=step, cmd=_job_cmd(step, extra), log=log, start=time.time(), end=None, code=None,
+               proc=None, cancel=False, root=U.uroot())
+    with U.JLOCK: U.JOBS[jid] = job
+    asyncio.ensure_future(_run(job, d, step, [a for a in extra if re.fullmatch(r'[\w.,\-가-힣]+', str(a))]))
+    return job
+
+
+async def _run(job, d, step, extra):
+    global JOB_LOCK
+    if JOB_LOCK is None: JOB_LOCK = asyncio.Lock()
+    f = open(job['log'], 'a', encoding='utf-8')
+    if JOB_LOCK.locked(): f.write('대기 중 — 앞의 작업이 끝나면 시작합니다\n'); f.flush()
+    async with JOB_LOCK:
+        try:
+            if job['cancel']: raise Cancelled()
+            job['start'] = time.time()
+            job['code'] = await ek_step(step, d, extra, f, job)
+        except Cancelled:
+            job['code'] = -1; f.write('\n[중지됨]\n')
+        except StepFail as e:
+            job['code'] = e.code
+        except Exception:
+            traceback.print_exc(file=f); job['code'] = 1
+        finally:
+            job['end'] = time.time(); f.close(); persist()
+
+
+def stop_job(j):
+    if j['code'] is not None: return
+    j['cancel'] = True
+
+
+class _Headers(dict):
+    def get(self, k, default=None): return dict.get(self, k.lower(), default)
+
+
+def init():
+    """import ui_server for this work root and hand its processes and jobs to this runtime"""
+    global U
+    sys.argv = ['ui_server.py', WORK]
+    import ui_server
+    U = ui_server
+    U.subprocess = FakeSubprocess
+    U.run_job = run_job
+    U.stop_job = stop_job
+
+    class WebH(U.H):
+        def __init__(self, method, path, headers, body):
+            self.command, self.path = method, path
+            self.headers = _Headers({k.lower(): v for k, v in headers.items()})
+            self.headers['content-length'] = str(len(body))
+            self.rfile = io.BytesIO(body); self.out = None
+
+        def send(self, code, body, ctype='application/json; charset=utf-8', extra=None):
+            if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode()
+            elif isinstance(body, str): body = body.encode()
+            h = dict(extra or {}); h['Content-Type'] = ctype; h.setdefault('Cache-Control', 'no-store')
+            self.out = (code, h, body)
+    U.WebH = WebH
+    return True
+
+
+def handle(method, path, headers, body):
+    """one /api request -> {status, headers, body}"""
+    h = U.WebH(method, path, headers.to_py() if hasattr(headers, 'to_py') else dict(headers or {}),
+               bytes(body.to_py()) if hasattr(body, 'to_py') else bytes(body or b''))
+    h.route(method)
+    code, hd, b = h.out or (500, {'Content-Type': 'application/json'}, b'{"error":"no answer"}')
+    if method != 'GET': persist()
+    return _jsobj(dict(status=code, headers=hd, body=memoryview(b)))

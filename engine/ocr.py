@@ -560,8 +560,23 @@ def clean_tokens(t):
     return re.sub(r'(□\s*){2,}', '□ ', t).strip()
 
 
+CIRC_JAMO = dict(zip('ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ', '㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭'))
+
+
+def circ_jamo(t):
+    """the recogniser has no ㉠-㉭ and reads the circled reference mark as its bare consonant ('ㄴ신뢰할'):
+    a lone consonant glued to the word after it is never ordinary text (<보기> items are 'ㄱ.', 'ㄱ, ㄴ')"""
+    # 'ㄱ과 ㄴ은' (a bare particle after it) can be either <보기> letters or circled marks: left as read
+    return re.sub(r'(?<![가-힣ㄱ-ㅎㅏ-ㅣ])([ㄱ-ㅎ])(?=[가-힣])(?!(?:과|와|은|는|이|가|을|를|에|의|도|만|로|으로|에서|이나|나)(?:[^가-힣]|$))',
+                  lambda m: CIRC_JAMO.get(m.group(1), m.group(1)), t)
+
+
+HANJA_GAP = re.compile(r'[가-힣]\(\s*\)|[가-힣]\[\s*\]')     # 도()의: the Hanja in the brackets was dropped
+
+
 def fix_line(t, state):
     t = t.replace('|', '').replace('  ', ' ').strip()
+    t = circ_jamo(t)
     t = clean_tokens(t)
     t = join_syllables(t)
     t = re.sub(r'\s+([,.?!])', r'\1', t)
@@ -606,7 +621,7 @@ def fill(n):
             t = POINTS_TAIL.sub('', t)
         txt = fix_line(t, state) if t.strip() else ''
         if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
-        if t.strip() and conf < LOWCONF: txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
+        if t.strip() and (conf < LOWCONF or HANJA_GAP.search(txt)): txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
         out.append(l[:m.start()] + txt + tail); touched.add(blk[0]); filled += 1
     out = [(l + ' ocr=1') if l.startswith('#') and l[1:].split()[0] in touched and 'ocr=1' not in l else l for l in out]
     open(path, 'w', encoding='utf-8').write('\n'.join(out))

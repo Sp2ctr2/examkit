@@ -287,17 +287,25 @@ def coons(C, hmask, vmask, rect, straight_ok=False, pad=80):
         return np.array([x, y])
     TL = inter(T, L, *c[0]); TR = inter(T, R, *c[1]); BR = inter(B, R, *c[2]); BL = inter(B, L, *c[3])
     BW, BH = X1 - OX, Y1 - OY
-    xx, yy = np.meshgrid(np.arange(PW, dtype=float), np.arange(PH, dtype=float))
-    u = ((xx - OX) / BW).ravel(); w = ((yy - OY) / BH).ravel()
-    tx = TL[0] + u * (TR[0] - TL[0]); Tp = np.stack([tx, T(tx)])
-    bx = BL[0] + u * (BR[0] - BL[0]); Bp = np.stack([bx, B(bx)])
-    ly = TL[1] + w * (BL[1] - TL[1]); Lp = np.stack([L(ly), ly])
-    ry = TR[1] + w * (BR[1] - TR[1]); Rp = np.stack([R(ry), ry])
     P = lambda q: np.array(q)[:, None]
-    S = (1 - w) * Tp + w * Bp + (1 - u) * Lp + u * Rp - ((1 - u) * (1 - w) * P(TL) + u * (1 - w) * P(TR) + (1 - u) * w * P(BL) + u * w * P(BR))
-    src = cv2.perspectiveTransform(S.T.reshape(-1, 1, 2).astype(np.float64), np.linalg.inv(Hm)).reshape(-1, 2)
-    Q = cv2.perspectiveTransform(np.float64([TL, TR, BR, BL]).reshape(-1, 1, 2), np.linalg.inv(Hm)).reshape(-1, 2)
-    return src[:, 0].reshape(PH, PW).astype(np.float32), src[:, 1].reshape(PH, PW).astype(np.float32), Q
+    Hi = np.linalg.inv(Hm)
+    mx = np.empty((PH, PW), np.float32); my = np.empty((PH, PW), np.float32)
+    # the same float64 maths in bands of rows: ~25 MB at a time instead of ~1 GB for the whole page
+    # (a 512 MB server could not straighten a phone photo)
+    xs = np.arange(PW, dtype=float)
+    for r0 in range(0, PH, 192):
+        r1 = min(PH, r0 + 192)
+        xx, yy = np.meshgrid(xs, np.arange(r0, r1, dtype=float))
+        u = ((xx - OX) / BW).ravel(); w = ((yy - OY) / BH).ravel()
+        tx = TL[0] + u * (TR[0] - TL[0]); Tp = np.stack([tx, T(tx)])
+        bx = BL[0] + u * (BR[0] - BL[0]); Bp = np.stack([bx, B(bx)])
+        ly = TL[1] + w * (BL[1] - TL[1]); Lp = np.stack([L(ly), ly])
+        ry = TR[1] + w * (BR[1] - TR[1]); Rp = np.stack([R(ry), ry])
+        S = (1 - w) * Tp + w * Bp + (1 - u) * Lp + u * Rp - ((1 - u) * (1 - w) * P(TL) + u * (1 - w) * P(TR) + (1 - u) * w * P(BL) + u * w * P(BR))
+        src = cv2.perspectiveTransform(S.T.reshape(-1, 1, 2).astype(np.float64), Hi).reshape(-1, 2)
+        mx[r0:r1] = src[:, 0].reshape(r1 - r0, PW); my[r0:r1] = src[:, 1].reshape(r1 - r0, PW)
+    Q = cv2.perspectiveTransform(np.float64([TL, TR, BR, BL]).reshape(-1, 1, 2), Hi).reshape(-1, 2)
+    return mx, my, Q
 
 
 # ---------------------------------------------------------------- flat scans

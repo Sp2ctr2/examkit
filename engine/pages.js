@@ -10,11 +10,20 @@ const fs = require('fs'), path = require('path'), url = require('url'), os = req
 
 function tabs(E) {
   const n = (fs.readFileSync(path.join(E, 'exam.html'), 'utf8').match(/<section class="page">/g) || []).length;
-  const want = parseInt(process.env.EK_RENDER_TABS || '', 10) || (os.cpus().length >= 4 ? 2 : 1);
+  const want = parseInt(process.env.EK_RENDER_TABS || '', 10) || (process.env.EK_LOWMEM === '1' ? 1 : os.cpus().length >= 4 ? 2 : 1);
   return Math.max(1, Math.min(want, n));
 }
 
-const launch = () => chromium.launch({ executablePath: require('./chrome.js') });
+// --disable-dev-shm-usage: Docker gives /dev/shm only 64 MB; EK_CHROME_ARGS adds flags (EK_LOWMEM=1: small servers)
+const LOWMEM = process.env.EK_LOWMEM === '1';
+const ARGS = ['--disable-dev-shm-usage', ...(LOWMEM ? ['--renderer-process-limit=1', '--disable-site-isolation-trials',
+  '--disable-features=site-per-process,IsolateOrigins', '--disable-gpu', '--js-flags=--max-old-space-size=192'] : []),
+  ...(process.env.EK_CHROME_ARGS || '').split(/\s+/).filter(Boolean)];
+// EK_PAINT=1: page images drawn by web/painter.js (as the in-browser version makes them) instead of screenshots
+// (file:// pictures must count as same-origin, or the canvas cannot be read back)
+const PAINT = process.env.EK_PAINT === '1';
+if (PAINT) ARGS.push('--allow-file-access-from-files');
+const launch = () => chromium.launch({ executablePath: require('./chrome.js'), args: ARGS });
 
 async function open(browser, E, hash) {
   const GEO = JSON.parse(fs.readFileSync(E + '/geom.json'));
@@ -22,6 +31,7 @@ async function open(browser, E, hash) {
   const p = await ctx.newPage();
   await p.goto(url.pathToFileURL(path.join(E, 'exam.html')).href + (hash || ''));
   await p.waitForSelector('body[data-ready]');            // fonts loaded, line fitting done
+  if (PAINT) await p.addScriptTag({ path: path.join(__dirname, '..', 'web', 'painter.js') });
   // settled = pictures cut from the scan decoded + two frames drawn (replaces a fixed 300 ms pause, which
   // was a guess, also on a busy machine); the screenshots themselves wait for the fonts as well
   await p.evaluate(() => Promise.all([...document.images].map((i) => i.decode().catch(() => {})))
@@ -38,7 +48,8 @@ async function shots(vs, file) {
   await Promise.all(vs.map(async (v, j) => {
     const secs = await v.p.$$('section.page');
     for (let i = j; i < secs.length; i += vs.length) {
-      const buf = await secs[i].screenshot();
+      const buf = PAINT ? Buffer.from((await v.p.evaluate(([k, dsf]) => EKPaint.paint(document.querySelectorAll('section.page')[k], dsf, 1)
+        .toDataURL('image/png'), [i, v.GEO.dsf])).split(',')[1], 'base64') : await secs[i].screenshot();
       writes.push(fs.promises.writeFile(file(i), buf));
     }
   }));

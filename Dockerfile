@@ -7,11 +7,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
  && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-RUN pip install --no-cache-dir opencv-python-headless pillow pillow-heif onnxruntime pyyaml numpy \
+RUN pip install --no-cache-dir opencv-python-headless pillow pillow-heif onnxruntime pyyaml numpy huggingface_hub \
  && npm install --no-save --no-audit --no-fund playwright@1 \
  && npx playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
 COPY . /app
-RUN bash setup.sh && chmod +x ek
+RUN bash setup.sh && chmod +x ek && (useradd -m -u 1000 user || true) \
+ && mkdir -p /data && chown -R 1000:1000 /data /app
+# runs as an ordinary user (uid 1000, as Hugging Face Spaces require)
+USER 1000
+ENV HOME=/home/user
 ENV EK_HOST=0.0.0.0 PORT=8765 EK_JOBS=2
 EXPOSE 8765
 VOLUME ["/data"]
