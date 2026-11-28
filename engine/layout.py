@@ -403,7 +403,7 @@ def row_dark(o, I, r):
 LABEL_OK = re.compile(r'[.,?!:;]|\(?[A-Ea-e가-하ㄱ-ㅎ①-⑩㉠-㉭ⓐ-ⓩ]\)\.?|\(?[A-E]\)|[\[(]\d{1,2}점[\])]\.?')   # punctuation, (A), (2점)
 
 
-def find_blanks(o, H, cols, boxes, ytop, exclude):
+def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
     """long rules inside text lines that are not box/table edges or text underlines -> answer blanks:
     dict(x0, x1, y, label=(x0, y0, x1, y1) of the text set above the rule or None, dot=(x, y) or None)"""
     out = []
@@ -416,12 +416,22 @@ def find_blanks(o, H, cols, boxes, ytop, exclude):
             if L['x0'] >= a - 20 and L['x1'] <= c + 20: break
         else: continue
         if L['th'] > 9: continue                                        # a thick bar, not a printed blank
-        for (x0, x1) in [(L['x0'], L['x1'])] + []:
+        pieces = [(L['x0'], L['x1'])]
+        y = L['y']
+        whole = (o[y - 30:y - 4, L['x0'] + 3:L['x1'] - 3] < 130).any(0).mean() if L['x1'] - L['x0'] > 10 else 1
+        if whole > 0.55 and L['gaps']:                  # a blank joined to the underline next to it: cut where text above starts
+            cuts = [L['x0']] + [v for g in L['gaps'] if g[1] - g[0] >= 20 for v in g] + [L['x1']]
+            ps = list(zip(cuts[::2], cuts[1::2]))
+            cv = [(o[y - 30:y - 4, p0 + 3:p1 - 3] < 130).any(0).mean() if p1 - p0 > 10 else 1 for p0, p1 in ps]
+            if any(v >= 0.8 for v in cv): pieces = [p_ for p_, v in zip(ps, cv) if v <= 0.35]
+        for (x0, x1) in pieces:
             if not 70 <= x1 - x0 <= 0.97 * (c - a): continue
             y = L['y']
             above = (o[y - 30:y - 4, x0 + 3:x1 - 3] < 130)
             cov = above.any(0).mean()
             if cov > 0.55: continue                                      # underlined words
+            if any((abs(S['x'] - x0) < 25 or abs(S['x'] - x1) < 25) and (abs(S['y1'] - y) < 25 or abs(S['y0'] - y) < 25) for S in V):
+                continue                                                 # a box's rule meeting its side (box not found)
             lab = None
             if above.any():
                 ys, xs = np.where(above)
@@ -440,13 +450,13 @@ def find_blanks(o, H, cols, boxes, ytop, exclude):
                     dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
                 elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
                     tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
-            if dot is None and tail is None:            # a full stop printed just above the rule's end
+            if dot is None:                             # a full stop printed just above the rule's end
                 rr = np.where((o[y - 8:y + 9, x1 - 60:x1 - 25] < 130).mean(1) > 0.5)[0]
                 top = y - 8 + int(rr[0]) if len(rr) else y - 1
-                e = o[top - 12:top, x1 - 22:x1 + 8] < 130; f = o[top - 12:top, x1 - 70:x1 - 24] < 130
+                e = o[top - 12:top - 1, x1 - 22:x1 + 8] < 130; f = o[top - 12:top - 2, x1 - 70:x1 - 24] < 130
                 if 3 <= e.sum() <= 40 and not f.any():
                     ys_, xs_ = np.where(e)
-                    if xs_.max() - xs_.min() < 10: dot = (x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean()))
+                    if xs_.max() - xs_.min() < 10: dot = (x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())); tail = None
             out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
     return out
 
@@ -609,7 +619,7 @@ def analyse(n):
                 masks.append((B['tx'] - B['gap'] // 2, B['y0'] - 24, B['tx'] + B['gap'] // 2, B['y0'] + 20))
     page['rects'] = rects
     # answer blanks
-    bl = find_blanks(o, [T for Hc in colH for T in Hc], cols, rects + [dict(x0=t[0], x1=t[2], y0=t[1], y1=t[3]) for t in tb_boxes], ytop, figs + tb_boxes)
+    bl = find_blanks(o, [T for Hc in colH for T in Hc], cols, rects + [dict(x0=t[0], x1=t[2], y0=t[1], y1=t[3]) for t in tb_boxes], ytop, figs + tb_boxes, V)
     page['blanks'] = bl
     tails = [B for B in bl if B.get('tail')]                 # text after a blank: kept as a label only if it reads as one
     if tails:
