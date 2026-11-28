@@ -1,0 +1,24 @@
+# Fly.io: fly launch --copy-config --no-deploy && fly volumes create examkit_data --size 5 && fly deploy
+app = "examkit"
+primary_region = "nrt"
+
+[build]
+
+[env]
+  EK_CORS = "https://sp2ctr2.github.io"
+
+[http_service]
+  internal_port = 8765
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[mounts]]
+  source = "examkit_data"
+  destination = "/data"
+
+[[vm]]
+  memory = "2gb"
+  cpu_kind = "shared"
+  cpus = 2

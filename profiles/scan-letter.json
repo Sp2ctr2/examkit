@@ -1,0 +1,5 @@
+{
+  "extends": "letter-1col",
+  "desc": "이미 평평한 스캔본/PDF (US Letter 1단): 기울기만 보정",
+  "anchor": "scan"
+}

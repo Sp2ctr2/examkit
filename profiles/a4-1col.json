@@ -1,0 +1,11 @@
+{
+  "desc": "A4 1단, 테두리 없음 (종이 가장자리 기준 펴기), 하단 가운데 쪽번호 '- n -'",
+  "paper": "A4",
+  "anchor": "paper",
+  "border": null,
+  "columns": 1,
+  "content": [141, 141, 1839, 2659],
+  "cont": {"x": 1839, "y": 2620, "size": 30, "cls": "gb", "fmt": "({t})"},
+  "footer": [{"t": "center", "y": 2735, "size": 28, "cls": "g", "text": "- {n} -"}],
+  "fonts": {"body": "HANBatang"}
+}

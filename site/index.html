@@ -1,16 +1,8 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="examkit — 필기된 시험지 사진·스캔을 원본 양식 그대로 깨끗한 PDF로. 합성 샘플 시험으로 보는 작업 화면.">
 <title>examkit</title>
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="artifact-thumbnail" href="thumb.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+KR:wght@400;500;600;700&display=swap">
 <script>try{var t=localStorage.getItem('ek.theme');if(t&&t!=='system')document.documentElement.dataset.theme=t}catch(e){}</script>
-</head>
-<body>
 <style>
 @font-face{font-family:"Pretendard Variable";font-weight:45 920;font-display:swap;src:url(demo/pretendard.woff2) format("woff2-variations")}
 /* BASICS */
@@ -993,6 +985,7 @@ body.noside .bar .brand{width:auto}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="config.js"></script>
 <script>window.EK_DEMO = {"base": "demo/", "map": {"profiles": "f001.json", "exams": "f002.json", "exams/샘플-휴대폰사진-A4": "f003.json", "exams/샘플-휴대폰사진-A4/geom": "f004.json", "exams/샘플-휴대폰사진-A4/sources": "f005.json", "exams/샘플-휴대폰사진-A4/blocks": "f006.json", "exams/샘플-휴대폰사진-A4/corners": "f007.json", "exams/샘플-휴대폰사진-A4/config": "f008.json", "exams/샘플-휴대폰사진-A4/qa": "f009.json", "exams/샘플-휴대폰사진-A4/outputs": "f010.json", "exams/샘플-휴대폰사진-A4/text/1": "f011.json", "exams/샘플-휴대폰사진-A4/page/1": "f012.json", "exams/샘플-휴대폰사진-A4/guides/1": "f013.json", "img/샘플-휴대폰사진-A4/srcpage/1/l": "f014.jpg", "img/샘플-휴대폰사진-A4/scanc/1/s": "f015.jpg", "img/샘플-휴대폰사진-A4/scanc/1/l": "f016.jpg", "img/샘플-휴대폰사진-A4/render/1/l": "f017.jpg", "img/샘플-휴대폰사진-A4/diff/1/l": "f018.jpg", "img/샘플-휴대폰사진-A4/out:샘플 시험 · 휴대폰 사진, 연필 자국 (A4 2단)-1.jpg/1/s": "f019.jpg", "img/샘플-휴대폰사진-A4/out:샘플 시험 · 휴대폰 사진, 연필 자국 (A4 2단)-1.jpg/1/l": "f020.jpg", "img/샘플-휴대폰사진-A4/qa_lines/1/l": "f021.jpg", "exams/샘플-스캔본-A4": "f022.json", "exams/샘플-스캔본-A4/geom": "f023.json", "exams/샘플-스캔본-A4/sources": "f024.json", "exams/샘플-스캔본-A4/blocks": "f025.json", "exams/샘플-스캔본-A4/corners": "f026.json", "exams/샘플-스캔본-A4/config": "f027.json", "exams/샘플-스캔본-A4/qa": "f028.json", "exams/샘플-스캔본-A4/outputs": "f029.json", "exams/샘플-스캔본-A4/text/1": "f030.json", "exams/샘플-스캔본-A4/page/1": "f031.json", "exams/샘플-스캔본-A4/guides/1": "f032.json", "img/샘플-스캔본-A4/srcpage/1/l": "f033.jpg", "img/샘플-스캔본-A4/scanc/1/s": "f034.jpg", "img/샘플-스캔본-A4/scanc/1/l": "f035.jpg", "img/샘플-스캔본-A4/render/1/l": "f036.jpg", "img/샘플-스캔본-A4/diff/1/l": "f037.jpg", "img/샘플-스캔본-A4/out:샘플 시험 · 스캔한 PDF (A4)-1.jpg/1/s": "f038.jpg", "img/샘플-스캔본-A4/out:샘플 시험 · 스캔한 PDF (A4)-1.jpg/1/l": "f039.jpg", "img/샘플-스캔본-A4/qa_lines/1/l": "f040.jpg", "exams/샘플-B4-3단": "f041.json", "exams/샘플-B4-3단/geom": "f042.json", "exams/샘플-B4-3단/sources": "f043.json", "exams/샘플-B4-3단/blocks": "f044.json", "exams/샘플-B4-3단/corners": "f045.json", "exams/샘플-B4-3단/config": "f046.json", "exams/샘플-B4-3단/qa": "f047.json", "exams/샘플-B4-3단/outputs": "f048.json", "exams/샘플-B4-3단/text/1": "f049.json", "exams/샘플-B4-3단/page/1": "f050.json", "exams/샘플-B4-3단/guides/1": "f051.json", "img/샘플-B4-3단/srcpage/1/l": "f052.jpg", "img/샘플-B4-3단/scanc/1/s": "f053.jpg", "img/샘플-B4-3단/scanc/1/l": "f054.jpg", "img/샘플-B4-3단/render/1/l": "f055.jpg", "img/샘플-B4-3단/diff/1/l": "f056.jpg", "img/샘플-B4-3단/out:샘플 시험 · B4 3단 테두리 양식-1.jpg/1/s": "f057.jpg", "img/샘플-B4-3단/out:샘플 시험 · B4 3단 테두리 양식-1.jpg/1/l": "f058.jpg", "img/샘플-B4-3단/qa_lines/1/l": "f059.jpg"}, "exam": "샘플-휴대폰사진-A4", "tab": "edit", "view": "overlay"};</script>
 <script>
 'use strict';
@@ -1010,12 +1003,19 @@ const CIRC = '①②③④⑤⑥⑦⑧⑨';
 /* ================================================================ data access
    Hosted preview: window.EK_DEMO carries a snapshot of a real work folder (made by `ek uidemo`).
    Reads come from the snapshot, text edits stay in the page, processing runs only in `ek ui`. */
-const DEMO = window.EK_DEMO || null;
+/* window.EK_API: address of an examkit server when this page is served elsewhere (e.g. GitHub Pages);
+   then the page talks to that server and signs in with a token (works where third-party cookies are blocked) */
+const API = (window.EK_API || '').replace(/\/$/, '');
+const DEMO = API ? null : window.EK_DEMO || null;
+const tok = { get: () => { try { return localStorage.getItem('ek.tok') || ''; } catch (e) { return ''; } },
+  set: (v) => { try { v ? localStorage.setItem('ek.tok', v) : localStorage.removeItem('ek.tok'); } catch (e) { /* */ } } };
+const authH = (h = {}) => (tok.get() ? { ...h, Authorization: 'Bearer ' + tok.get() } : h);
+const tq = () => (tok.get() ? '&tok=' + encodeURIComponent(tok.get()) : '');
 class Local extends Error {}
 const LOCAL_ONLY = '미리보기 페이지에서는 실행되지 않습니다. 내 컴퓨터에서 ek ui 로 실행하세요.';
 async function api(path, opt = {}) {
   if (DEMO) return demoApi(path, opt);
-  const r = await fetch('/api/' + path, opt);
+  const r = await fetch(API + '/api/' + path, { ...opt, headers: authH(opt.headers || {}) });
   const ct = r.headers.get('content-type') || '';
   const body = ct.includes('json') ? await r.json() : await r.text();
   if (r.status === 401 && body && body.login) { showLogin(); throw new Local('로그인이 필요합니다'); }
@@ -1107,10 +1107,10 @@ function img(kind, n, w) {
     const t = w <= 400 ? 's' : 'l';
     return DEMO.base + (DEMO.map[`img/${S.cur}/${k}/${n}/${t}`] || DEMO.map[`img/${S.cur}/${k}/${n}/${t === 's' ? 'l' : 's'}`] || '');
   }
-  return `/api/exams/${enc(S.cur)}/img?kind=${enc(kind)}&n=${n}&w=${w}&t=${S.bust}`;
+  return `${API}/api/exams/${enc(S.cur)}/img?kind=${enc(kind)}&n=${n}&w=${w}&t=${S.bust}${tq()}`;
 }
 const scanKind = () => ($('#cleanScan').checked ? 'scanc' : 'scanraw');
-const fileUrl = (p, dl) => `/api/exams/${enc(S.cur)}/file?path=${enc(p)}${dl ? '&dl=1' : ''}&t=${S.bust}`;
+const fileUrl = (p, dl) => `${API}/api/exams/${enc(S.cur)}/file?path=${enc(p)}${dl ? '&dl=1' : ''}&t=${S.bust}${tq()}`;
 
 /* ================================================================ ui helpers */
 function toast(msg, o = {}) {
@@ -1318,7 +1318,7 @@ function renderPipeline() {
   $('#exportMenu').innerHTML = DEMO ? `<div class="menu-h">${LOCAL_ONLY}</div>` : `
     <a class="mi" ${pdf ? `href="${esc(fileUrl(pdf, 1))}"` : 'aria-disabled="true"'}>PDF 내려받기</a>
     <a class="mi" ${pdf ? `href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener"` : 'aria-disabled="true"'}>PDF 새 창에서 열기</a>
-    <a class="mi" ${pdf ? `href="/api/${ex('/zip')}?t=${S.bust}"` : 'aria-disabled="true"'}>PDF와 쪽 이미지 (ZIP)</a>
+    <a class="mi" ${pdf ? `href="${API}/api/${ex('/zip')}?t=${S.bust}${tq()}"` : 'aria-disabled="true"'}>PDF와 쪽 이미지 (ZIP)</a>
     ${pdf ? '' : '<div class="menu-h">PDF를 만들면 내려받을 수 있습니다</div>'}`;
 }
 menuToggle($('#stepsBtn'), $('#stepsMenu'));
@@ -1431,7 +1431,7 @@ async function upload(files) {
   let n = 0;
   for (const f of files) {
     try {
-      const r = await fetch(`/api/exams/${enc(S.cur)}/upload`, { method: 'POST', headers: { 'X-Filename': enc(f.name) }, body: f });
+      const r = await fetch(`${API}/api/exams/${enc(S.cur)}/upload`, { method: 'POST', headers: authH({ 'X-Filename': enc(f.name) }), body: f });
       if (!r.ok) throw new Error((await r.json()).error);
       n++;
     } catch (e) { toast(`${f.name}: ${e.message}`, { bad: true }); }
@@ -1744,7 +1744,7 @@ async function renderOut() {
   const r = await api(ex('/outputs'));
   const pdf = r.pdf[r.pdf.length - 1];
   $('#outBar').innerHTML = pdf ? `<span class="outname">${esc(pdf.replace(/^out\//, ''))}</span><span class="sub">${r.jpg.length}쪽</span><span class="grow"></span>
-      ${DEMO ? '' : `<a class="btn" href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener">새 창에서 열기</a><a class="btn" href="/api/${ex('/zip')}?t=${S.bust}">ZIP</a><a class="btn primary" href="${esc(fileUrl(pdf, 1))}">PDF 내려받기</a>`}`
+      ${DEMO ? '' : `<a class="btn" href="${esc(fileUrl(pdf))}" target="_blank" rel="noopener">새 창에서 열기</a><a class="btn" href="${API}/api/${ex('/zip')}?t=${S.bust}${tq()}">ZIP</a><a class="btn primary" href="${esc(fileUrl(pdf, 1))}">PDF 내려받기</a>`}`
     : '<span class="sub">아직 PDF가 없습니다</span><span class="grow"></span><button class="btn primary" id="outBuild">PDF 만들기</button>';
   $('#outBuild')?.addEventListener('click', () => runStep('build'));
   if (S.outSel >= r.jpg.length) S.outSel = 0;
@@ -1936,13 +1936,14 @@ $('#loginForm').onsubmit = async (e) => {
   if (!user || !password) { $('#lgErr').textContent = '이름과 비밀번호를 입력하세요'; return; }
   if (signupMode && password.length < 6) { $('#lgErr').textContent = '비밀번호는 6자 이상'; return; }
   try {
-    const r = await fetch('/api/' + (signupMode ? 'signup' : 'login'), J('POST', { user, password }));
+    const r = await fetch(API + '/api/' + (signupMode ? 'signup' : 'login'), J('POST', { user, password }));
     const b = await r.json();
     if (!r.ok) { $('#lgErr').textContent = b.error || '실패했습니다'; return; }
+    tok.set(b.token || '');
     location.reload();
   } catch (err) { $('#lgErr').textContent = err.message; }
 };
-$('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'POST' }).catch(() => {}); location.reload(); };
+$('#logoutBtn').onclick = async () => { await fetch(API + '/api/logout', { method: 'POST', headers: authH() }).catch(() => {}); tok.set(''); location.reload(); };
 
 /* ================================================================ boot */
 (async function boot() {
@@ -1970,6 +1971,3 @@ $('#logoutBtn').onclick = async () => { await fetch('/api/logout', { method: 'PO
 })().catch(fail);
 
 </script>
-
-</body>
-</html>

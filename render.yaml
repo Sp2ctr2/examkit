@@ -1,0 +1,14 @@
+# Render Blueprint: https://render.com/deploy?repo=https://github.com/Sp2ctr2/examkit
+services:
+  - type: web
+    name: examkit
+    runtime: docker
+    plan: standard            # 2 GB RAM: 사진 펴기 + Chromium 렌더에 필요 (starter 512 MB는 부족)
+    healthCheckPath: /api/profiles
+    disk:
+      name: examkit-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: EK_CORS
+        value: https://sp2ctr2.github.io

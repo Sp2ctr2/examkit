@@ -1,0 +1,50 @@
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff}
+.page{position:relative;overflow:hidden;page-break-after:always}
+.pg{position:absolute;left:0;top:0;color:#111;font-family:"HANBatang",serif}
+.ln{position:absolute;white-space:nowrap;line-height:1.12}
+.ln.j{}
+u{text-decoration-thickness:2px;text-underline-offset:5px}
+.bx{outline:2px solid #111;outline-offset:1px;padding:0 1px}
+.g{font-family:"Nanum Gothic";font-weight:700;letter-spacing:0}
+.gb{font-family:"Nanum Gothic";font-weight:800}
+.rc{position:absolute;border:2.5px solid #111}
+.hl{position:absolute;height:0;border-top:2.5px solid #111}
+.vl{position:absolute;width:0;border-left:2.5px solid #111}
+.stamp{position:absolute;width:138px;border:2.5px solid #111;font-family:"Nanum Gothic";font-weight:800;font-size:20px;text-align:center}
+.stamp div{border-bottom:2px solid #111;height:33px;line-height:33px}
+.ttl{position:absolute;left:125px;width:1732px;text-align:center;font-family:"Nanum Gothic";font-weight:800;font-size:60px;letter-spacing:4px;line-height:1}
+.datebox{position:absolute;border:2.5px solid #111;letter-spacing:1px;font-family:"Nanum Gothic";font-weight:800;font-size:31px;display:flex;align-items:center;justify-content:center}
+table.idt{position:absolute;border-collapse:collapse;font-family:"Nanum Gothic";font-weight:800;font-size:31px;letter-spacing:2px}
+table.idt td{border:2.5px solid #111;text-align:center;padding:0}
+.done{position:absolute;border:6px double #333;background:#cfcfcf;font-family:"HANBatang";font-weight:700;font-size:32px;display:flex;align-items:center;justify-content:center}
+table.tb{position:absolute;border-collapse:collapse;font-family:"HANBatang";font-size:30px}
+table.tb td{border:2.5px solid #111;padding:0 10px}
+.ctr{width:1200px;text-align:center}
+.qn{font-weight:700}
+.ln{letter-spacing:2px}
+.ln.ctr{letter-spacing:3px}
+.qn{font-weight:400}
+.g,.gb{letter-spacing:0}
+.ttl2{font-family:"Nanum Gothic";font-weight:800;letter-spacing:0}
+.g.j{letter-spacing:0}
+.ttl2,.datebox,table.idt{-webkit-text-stroke:0.8px #111}
+.tctr{width:568px;text-align:center}
+.pg .ln:not(.g):not(.gb):not(.ttl2){-webkit-text-stroke:0.35px #111}
+
+u,.bx,b{-webkit-text-stroke:0.9px #111}
+b{font-weight:400}
+.cno{display:inline-block;margin-right:0.42em;letter-spacing:0}
+table.ak{position:absolute;border-collapse:collapse;font-family:"HANBatang";font-size:36px;width:480px}
+table.ak th,table.ak td{border:2.5px solid #111;text-align:center;height:82px;padding:0}
+table.ak th{font-family:"Nanum Gothic";font-weight:800;font-size:32px;background:#e8e8e8}
+.tb{letter-spacing:1px;word-spacing:4px}
+.ft-times{font-family:"Liberation Serif","HANBatang",serif}
+.ft-gothic{font-family:"Nanum Gothic","HANBatang",sans-serif;font-weight:400}
+img.pic{image-rendering:auto}
+i{font-style:italic}
+.pg .ln.ft-times,.pg .ln .ft-times{-webkit-text-stroke:0.12px #111}
+/* math ($...$ via KaTeX): text-size, never letter/word-spaced by line fitting */
+.ln .mth .katex{font-size:1.0em;text-rendering:geometricPrecision}
+.ln .mth,.ln .mth *{letter-spacing:0!important;word-spacing:0!important}
+.matherr{color:#c00;outline:2px dashed #c00}

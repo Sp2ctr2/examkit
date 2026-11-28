@@ -1,0 +1,24 @@
+% ── text file syntax ─────────────────────────────────────────────
+% '#NAME x0 x1 y0 y1 [options]'  starts a block: its lines are matched in order to the text
+%     rows detected in that region of the scan (ek rows).  Block options:
+%     skip=a/b      drop detected rows by index      size=28   font size (px, default 30)
+%     cr=X | cr=X@y0-y1|X2   cl=...  inner right / left limit (box edge), per y-range
+%     font=ALIAS    batang dotum myeongjo gothic noto-serif noto-sans times arial (ek fontfit)
+%     sq=1          keep straight quotes ' " as printed (otherwise “ ” ‘ ’ are paired)
+%     ocr=1         set by `ek ocr`: block is an unreviewed OCR draft (QA fails) — delete after checking
+% Line prefixes in {...}:  n = not justified (short/last line)
+%     y=1234 x=150 r=900   fixed position (excluded from row matching)
+%     size=28   p=1850 right edge of the [N점] part   ls= ws= letter/word spacing
+%     tab=x1/x2 tab stops for ' ¦ '-separated cells     tw=w1/w2 max cell widths
+% Markup: __underline__  ##boxed##  **bold**  //italic//  ~~double underline~~
+%         ^^Times^^ (Latin serif inline)   $\dfrac{1}{2}$ math (KaTeX; \$ = literal $)
+%         'text»[3점]' puts [3점] right-aligned on the column's point line
+% '@BOGI' consumes the row where a 〈 보 기 〉 title sits (box is drawn in pN.py)
+% Lines starting with % are comments.  '% qa-ignore-quotes' skips the quote-pair check.
+#N 140 966 400 960
+{n}※ 시험시 유의사항 안내 ※
+1. 휴대폰 및 전자기기를 사용하거나 소지하면 __부정행__
+{n}__위로 간주되어 0점 처리__됩니다.
+% Review flags on a line: {own=1} use this line's own measured spacing (not the shared choice spacing)
+%   {font=dotum} a single line in another font   {pencil=1} handwriting over this line in the photo:
+%   excluded from the scan-match check (set only after looking at it)

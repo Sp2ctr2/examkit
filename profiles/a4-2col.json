@@ -1,0 +1,5 @@
+{
+  "extends": "a4-1col",
+  "desc": "A4 2단, 테두리 없음, 가운데 세로 구분선, 하단 가운데 쪽번호",
+  "columns": 2, "divx": 990, "divider_bw": 2.5
+}

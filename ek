@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# examkit runner.  Usage: examkit/ek <command> <exam-dir> [args]
+#   profiles                   list page-format profiles (paper size, columns, frame, footer)
+#   new     <dir> [profile]    create an exam folder (default profile: a4-2col)
+#   auto    <dir>              ★ one-shot: setup→warp→dewarp→layout→OCR draft→(stop for review)→build→QA
+#   setup                      install deps + fonts + OCR (once per container)
+#   warp    <dir> [pages..]    straighten photos/scans/PDF in <dir>/src -> <dir>/scan
+#   dewarp  <dir> [pages..]    straighten wavy text lines (crumpled paper)
+#   layout  <dir> [pages] [--force]  auto-detect dividers/boxes/rows -> draft p{n}.py + c/p{n}.txt
+#   ocr     <dir> [pages..]    fill «row» placeholders with OCR text (blocks marked ocr=1 until reviewed)
+#   ocreval <dir> [pages..]  OCR accuracy against a finished (built) exam: CER, exact lines, worst lines
+#   fontfit <dir> [fonts..]    rank fonts per text block against the scan (suggests font=)
+#   tidy    <dir> [--dry]      consistency rules: choices, points, numbering, quotes, repeated headers, box/tab/indent alignment
+#   grid    <dir>              overview sheets with coordinate grid (grid*.jpg)
+#   rows    <dir> n x0 x1 y0 y1   list detected text rows in a region
+#   boxes   <dir> n            list ruled lines (box/divider positions) on page n
+#   pts     <dir> n out.png x,y ..  zoomed corner tiles (to pick corners.json by hand)
+#   crop    <dir> n x0 y0 x1 y1 out.png [scale]
+#   build   <dir> [name]       full pipeline -> <dir>/out/<name>.pdf + jpgs, then strict QA
+#   qa      <dir>              strict QA on the last render (qa_report.txt, qa_lines.png)
+#   quick   <dir>              html+render only (fast preview, m*.png)
+#   check   <dir> [n]          side-by-side mine/original sheets per column (sheet{n}_{col}.png)
+#   score   <dir>              worst-matching lines
+#   ui      [work_root] [--port N]  ★ web UI (exams, upload, steps, side-by-side editor, QA, PDF)
+#   uidemo  <work_root> <out> [exam..]  read-only static copy of the UI (for sharing a link)
+#   usertest                   accounts test for `ek ui --users` (each person sees only their own exams)
+#   uitest  [chromium firefox webkit]  UI end-to-end test in real browsers (missing browsers are skipped)
+#   selftest                   synthetic end-to-end test on non-CNU formats (must print SELFTEST PASS)
+set -e
+# portable: Linux, macOS, Windows (Git Bash / MSYS2).  Paths are handed to Python/Node in native form.
+apath() { (cd "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd; }) || echo "$1"; }
+KIT="$(apath "$(dirname "$0")")"
+ENG="$KIT/engine"
+PY=python3; command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1 || PY=python
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) PSEP=";";; *) PSEP=":";; esac
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+[ -n "$EK_BASH" ] || export EK_BASH="$(cygpath -w "$BASH" 2>/dev/null || echo "$BASH")"   # Git Bash, not the WSL bash.exe
+copy_new() { "$PY" -c "import shutil,sys,os
+for r,ds,fs in os.walk(sys.argv[1]):
+    t=os.path.join(sys.argv[2],os.path.relpath(r,sys.argv[1])); os.makedirs(t,exist_ok=True)
+    [shutil.copy(os.path.join(r,f),os.path.join(t,f)) for f in fs if not os.path.exists(os.path.join(t,f))]" "$1" "$2"; }
+cmd="$1"; shift || true
+if [ "$cmd" = setup ]; then bash "$KIT/setup.sh"; exit; fi
+if [ "$cmd" = profiles ]; then for f in "$KIT"/profiles/*.json; do printf '%-16s %s\n' "$(basename "$f" .json)" "$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('desc',''))" "$f")"; done; exit; fi
+if [ "$cmd" = selftest ]; then exec "$PY" "$KIT/engine/selftest.py" "$@"; fi
+if [ "$cmd" = ui ]; then exec "$PY" "$KIT/engine/ui_server.py" "$@"; fi
+if [ "$cmd" = uidemo ]; then exec "$PY" "$KIT/engine/ui_demo.py" "$@"; fi
+if [ "$cmd" = uitest ]; then exec node "$KIT/engine/uitest.js" "$@"; fi
+if [ "$cmd" = usertest ]; then exec "$PY" "$KIT/engine/usertest.py" "$@"; fi
+export EXAM="$(apath "$1")"; shift || true
+export PYTHONPATH="$ENG$PSEP$EXAM"
+py() { "$PY" "$ENG/$1" "${@:2}"; }
+allpy() { "$PY" "$ENG/all.py" > "$EXAM/all.log" 2>&1 || { cat "$EXAM/all.log"; exit 1; }; grep '^\[p' "$EXAM/all.log" || true; }
+placeholders() { grep -l -e '«row' -e '«OCR' -e '\[?점\]' -e ' ocr=1' "$EXAM"/c/p*.txt 2>/dev/null || true; }
+
+do_build() {
+  NAME="${1:-$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('title','exam'))" "$EXAM/config.json")}"
+  cd "$EXAM"
+  # all.py → raw.js → opt2.py → 4 × (render.js → measure.py, all.py between) → all.py → render.js + PDF,
+  # in one node process that keeps one Chromium (engine/fit.js)
+  EK_PY="$PY" node "$ENG/fit.js" "$EXAM/out/$NAME.pdf"
+  rm -f "$EXAM/out/$NAME"-*.jpg
+  "$PY" "$ENG/pdf2img.py" "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME" 100 jpg & local jpg=$!     # JPGs while QA runs
+  echo "PDF: $EXAM/out/$NAME.pdf"
+  echo "──────── QA ────────"
+  local qa=0; py qa.py || qa=$?
+  wait $jpg || { echo "JPG 변환 실패: $EXAM/out/$NAME.pdf"; return 1; }
+  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi
+}
+
+case "$cmd" in
+  auto)
+    [ -d "$KIT/vendor/hanb" ] || bash "$KIT/setup.sh"
+    mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"
+    [ -f "$EXAM/config.json" ] || { copy_new "$KIT/template" "$EXAM"; echo "config.json 생성됨 (profile=$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1]))['profile'])" "$EXAM/config.json")) — 학교 양식에 맞는 profile 확인: ek profiles"; }
+    ls "$EXAM"/src/* >/dev/null 2>&1 || { echo "사진/스캔/PDF를 $EXAM/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)"; exit 1; }
+    if ! ls "$EXAM"/scan/w1.png >/dev/null 2>&1; then
+      py warp.py || { echo "warp 실패 쪽 있음 → corners.json 지정 후 다시 auto"; exit 1; }
+      [ "$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import geom;print(geom.ANCHOR)" "$ENG")" = scan ] || py dewarp.py
+    fi
+    lay=""; for f in $(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw); do n=$(basename "$f" .png); n=${n#w}; [ -f "$EXAM/c/p$n.txt" ] || lay="$lay $n"; done
+    [ -z "$lay" ] || py layout.py $lay                     # all new pages in one run (analysed in parallel)
+    if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && { [ -f "$KIT/vendor/ppocr/inference.onnx" ] || command -v tesseract >/dev/null; }; then py ocr.py; fi
+    py tidy.py | tail -1 || true
+    left=$(placeholders)
+    if [ -n "$left" ]; then echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
+    do_build "$@";;
+  new)   mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"; copy_new "$KIT/template" "$EXAM"; mkdir -p "$EXAM/src"
+         P="${1:-a4-2col}"; [ -f "$KIT/profiles/$P.json" ] || { echo "unknown profile $P (ek profiles)"; exit 1; }
+         "$PY" -c "import json,sys;p=sys.argv[2];c=json.load(open(p));c['profile']=sys.argv[1];json.dump(c,open(p,'w'),ensure_ascii=False,indent=1)" "$P" "$EXAM/config.json"
+         echo "created $EXAM (profile $P) — put photos/PDF in src/";;
+  warp)  py warp.py "$@";;
+  dewarp) py dewarp.py "$@";;
+  layout) py layout.py "$@";;
+  ocr)   py ocr.py "$@";;
+  ocreval) py ocr_eval.py "$@";;
+  tidy)  py tidy.py "$@";;
+  fontfit) cd "$EXAM"; py fontfit.py "$@";;
+  grid)  py grid.py "$@";;
+  rows)  py showrows.py "$@";;
+  boxes) py lines.py "$@";;
+  crop)  py crop.py "$@";;
+  pts)   py corners.py "$@";;
+  quick) cd "$EXAM"; allpy; node "$ENG/render.js";;
+  build) do_build "$@";;
+  qa)    py qa.py;;
+  check)
+    for n in ${1:-$(ls "$EXAM"/scan/w[0-9]*.png | grep -v _raw | sed 's/.*w\([0-9]*\).png/\1/' | sort -n)}; do
+      nc=$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import geom;n=int(sys.argv[2]);print(len(geom.page_cols().get(n,geom.col_bounds()))-1)" "$ENG" "$n")
+      for c in $(seq 0 $((nc-1))); do py sheet.py "$n" "$c" "$EXAM/sheet${n}_$c.png" >/dev/null; done; done
+    ls "$EXAM"/sheet*.png;;
+  score) py score.py "${1:-25}";;
+  *) sed -n '2,17p' "$0"; exit 1;;
+esac
