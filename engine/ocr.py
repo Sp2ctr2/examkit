@@ -236,14 +236,16 @@ def pp_lines(bands):
             import hashlib, _ekweb
             L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
             g_ = np.ascontiguousarray(b0)
-            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, LM, LM_W, LM_TOP, LM_MIN, LM_QUOTE, LM_MARGIN)).encode()).hexdigest()
-            if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); continue
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, BOLD, LM, LM_W, LM_TOP, LM_MIN, LM_QUOTE, LM_MARGIN)).encode()).hexdigest()
+            if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); WEIGHTS.append(L_[lk][3]); LMCH.append(L_[lk][4]); continue
             m0 = ppocr.misses()
-        text, conf, marks = _pp_line(b0, ppocr)
+        nw, nl = len(WEIGHTS), len(LMCH); text, conf, marks = _pp_line(b0, ppocr)
+        if len(WEIGHTS) == nw: WEIGHTS.append([])          # (a line with no words)
+        if len(LMCH) == nl: LMCH.append([])
         res.append(text); CONF.append(conf); MARKS.append(marks)
         if ppocr.WEB and ppocr.misses() == m0:
             if len(L_) > 20000: L_.clear()
-            L_[lk] = (text, conf, marks)
+            L_[lk] = (text, conf, marks, WEIGHTS[-1], LMCH[-1])
     return res
 
 
@@ -300,6 +302,7 @@ def _pp_line(b, ppocr):
     if not rr and circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
         text = ' ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
     if not text.strip(): return '', -1.0, ''             # nothing readable: not text (a box corner, a speck)
+    LMCH.append([])
     if LM and han > lat: text = lm_fix(text, char_x(text, ch), alt)
     marks = ''
     if ul:
@@ -307,7 +310,46 @@ def _pp_line(b, ppocr):
         v = sorted(q[0] for q in ch if q[1].strip()); tol = 0.4 * float(np.median(np.diff(v))) if len(v) > 2 else 4
         marks = _fill_marks(text, [next((k for a, z, k in ul if a - tol <= x <= z + tol), '') if x is not None and
                                    not CIRCLED_RE.match(c) else '' for x, c in zip(xs, text)])   # ⓐ__..__: the mark outside
+    WEIGHTS.append(word_weights(b, text, char_x(text, ch)) if BOLD else [])
     return text, conf * 100, marks
+
+
+BOLD = os.environ.get('OCR_BOLD', '0') == '1'     # off: word/line stroke width is not reliable enough on photos
+BOLD_T = float(os.environ.get('OCR_BOLD_T', 1.3))       # bold: strokes this much heavier than the page's words
+WEIGHTS = []                    # per line: [(first char, last char + 1, stroke width, script)] of its words
+
+
+def word_weights(b, text, xs):
+    """stroke width of every word of a line, measured without a threshold: 2 x ink mass / edge length
+    (both from the grey image, so blur and contrast cancel out)"""
+    g = b.astype(np.float32); bg = float(np.percentile(g, 90))
+    d = np.clip(bg - g, 0, None); d[d < 0.25 * bg] = 0
+    gy, gx = np.gradient(np.clip(bg - g, 0, None)); e = np.hypot(gx, gy)
+    ink = (b < 150).astype(np.uint8)                       # underlines, box and blank lines are not letters
+    hl = cv2.morphologyEx(cv2.dilate(ink, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, np.ones((1, max(16, int(0.9 * b.shape[0]))), np.uint8))
+    hl = cv2.dilate(hl, np.ones((5, 3), np.uint8)) > 0; d[hl] = 0; e[hl] = 0
+    v = sorted(x for x in xs if x is not None); gap = float(np.median(np.diff(v))) if len(v) > 2 else 10.0
+    out = []
+    for m in re.finditer(r'\S+', text):
+        p = [xs[k] for k in range(m.start(), m.end()) if xs[k] is not None]
+        if len(p) < 2 or sum(c.isalpha() for c in m.group()) < 2: continue        # ①, ※, a lone letter: too little
+        a, z = int(max(0, min(p) - 0.5 * gap)), int(max(p) + 0.5 * gap) + 1
+        mass, edge = d[:, a:z].sum(), e[:, a:z].sum()
+        if edge < 50 * gap: continue                     # too little ink to judge
+        han = sum('가' <= c <= '힣' for c in m.group()) >= sum(c.isascii() and c.isalpha() for c in m.group())
+        out.append((m.start(), m.end(), float(2 * mass / edge), 'k' if han else 'l'))
+    return out
+
+
+def bold_marks(text, weights, med, marks):
+    """'b' on the words whose strokes are clearly heavier than the page's (per script)"""
+    if not weights or not med: return marks
+    m = list(marks) if marks else [''] * len(text)
+    r = [w / med[sc] for i0, i1, w, sc in weights if med.get(sc)]
+    if len(r) < 2 or np.median(r) < BOLD_T or np.mean(np.array(r) >= BOLD_T - 0.1) < 0.75: return marks
+    for k, c in enumerate(text):                             # the whole line is set in bold
+        if not c.isspace() and 'b' not in m[k]: m[k] += 'b'
+    return _fill_marks(text, m)
 
 
 LM = os.environ.get('OCR_LM', '1') == '1' and __import__('kolm').available()
@@ -316,6 +358,28 @@ LM_TOP = float(os.environ.get('OCR_LM_TOP', 0.85))   # unsure: its best syllable
 LM_MIN = float(os.environ.get('OCR_LM_MIN', 0.05))   # alternatives at least this likely
 LM_QUOTE = os.environ.get('OCR_LM_QUOTE', '1') == '1'
 LM_MARGIN = float(os.environ.get('OCR_LM_MARGIN', 3.0))   # bits the change must win by (at most 2 per line)
+
+
+LMCH = []                       # per line: the n-gram corrections made [(char index, syllable read)]
+
+
+def keep_own_words(texts, changes):
+    """corrections undone where the syllable pair as read occurs elsewhere on the page as well: the exam's
+    own words (dialect: 히여, 허게; names) are not misreadings"""
+    from collections import Counter
+    orig = []
+    for t, ch in zip(texts, changes):
+        t = list(t)
+        for i, c in ch: t[i] = c
+        orig.append(''.join(t))
+    cnt = Counter(a + b for t in orig for a, b in zip(t, t[1:]) if '가' <= a <= '힣' and '가' <= b <= '힣')
+    out = []
+    for t, o, ch in zip(texts, orig, changes):
+        t = list(t)
+        for i, c in ch:
+            if any(cnt[p] >= 2 for p in (o[i - 1:i + 1] if i else '', o[i:i + 2]) if len(p) == 2): t[i] = c
+        out.append(''.join(t))
+    return out
 
 
 def lm_fix(text, xs, alt):
@@ -335,7 +399,7 @@ def lm_fix(text, xs, alt):
         sc = lambda h, q: kolm.logp(''.join(t[lo:i] + [h] + t[i + 1:hi]), False) + LM_W * float(np.log2(q))
         best = max(cands, key=lambda hq: sc(*hq))
         if best[0] != c and sc(*best) - sc(c, dict(cands)[c]) >= LM_MARGIN:
-            t[i] = best[0]; n += 1
+            t[i] = best[0]; n += 1; LMCH[-1].append((i, c))
             if n >= 2: break
     return ''.join(t)
 
@@ -648,13 +712,16 @@ def markup(text, marks):
             l = next((m[j] for j in range(i - 1, -1, -1) if not text[j].isspace()), '')
             r = next((m[j] for j in range(i + 1, len(text)) if not text[j].isspace()), '')
             m[i] = ''.join(c for c in l if c in r)
-    out, cur = [], ''
+    out, st = [], []                                     # open marks, outermost first
     for i, c in enumerate(text + ' '):
         want = m[i] if i < len(text) else ''
-        if want != cur:
-            for k in reversed(cur): out.append(MK[k])
-            for k in want: out.append(MK[k])
-            cur = want
+        if set(want) != set(st):
+            keep = 0                                       # close down to the deepest mark still wanted
+            while keep < len(st) and st[keep] in want: keep += 1
+            for k in reversed(st[keep:]): out.append(MK[k])
+            st = st[:keep]
+            for k in 'uxb':
+                if k in want and k not in st: out.append(MK[k]); st.append(k)
         if i < len(text): out.append(c)
     return ''.join(out)
 
@@ -1020,7 +1087,12 @@ def fill(n):
         m = PH_RE.search(l)
         if m and blk is not None:
             where[i] = len(reqs); reqs.append((blk[1], blk[2], int(m.group(2))))
-    CONF.clear(); MARKS.clear(); texts = ocr_strips(n, reqs)
+    CONF.clear(); MARKS.clear(); WEIGHTS.clear(); LMCH.clear(); texts = ocr_strips(n, reqs)
+    if len(LMCH) == len(texts): texts = keep_own_words(texts, LMCH)
+    med = {}
+    for sc in 'kl':                                         # the page's usual stroke width per script
+        ws = [w for L_ in WEIGHTS for *_, w, s_ in L_ if s_ == sc]
+        if len(ws) >= 20: med[sc] = float(np.median(ws))
     out, blk, state, touched, filled = [], None, {'c': 0}, set(), 0
     for i, l in enumerate(L):
         if l.startswith('#'):
@@ -1042,6 +1114,7 @@ def fill(n):
         if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
         else:
             mk = MARKS[where[i]] if where[i] < len(MARKS) else ''
+            if where[i] < len(WEIGHTS): mk = bold_marks(texts[where[i]], WEIGHTS[where[i]], med, mk)
             if mk: txt = markup(txt, restyle(texts[where[i]], mk, txt))
             if conf < LOWCONF or HANJA_GAP.search(txt): txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
         if txt.endswith('»') and tail.startswith('»'): tail = ' ' + tail       # never '»»': a draft mark, then the points
