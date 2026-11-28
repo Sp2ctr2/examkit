@@ -244,6 +244,27 @@ def frame_corners_hough(g, norm):
                                                            'ext', [round(v / s) for v in (*T[1], *B[1], *Lf[1], *R[1])])
                     if best is None or sc < best[0]: best = (sc, T[0], B[0], Lf[0], R[0])
     if os.environ.get("WARP_DEBUG"): print("   best", None if best is None else round(best[0], 3))
+    CUT[0] = False
+    if (best is None or best[0] > float(os.environ.get("WARP_CLOSE", 0.12))) and Lc and Rc:
+        # the photo cuts the frame at the top or bottom (both side rules run to the image edge): the missing
+        # rule from the frame's known height/width (profile scan_frame), parallel to the rule that is there
+        r = (G.SF[3] - G.SF[1]) / max(1, G.SF[2] - G.SF[0]); cut = None
+        for top in (True, False):
+            for Lf in Lc[:2]:
+                for Rr in Rc[:2]:
+                    edge = (lambda e: e[0] < 0.03 * h2) if top else (lambda e: e[1] > 0.97 * h2)
+                    if not (edge(Lf[1]) and edge(Rr[1])): continue
+                    for K in ([q for q in Bc if len(q) == 3] if top else [q for q in Tc if len(q) == 3]):
+                        ky = np.polyval(K[0], w2 / 2); lx, rx = np.polyval(Lf[0], ky), np.polyval(Rr[0], ky)
+                        if rx - lx < 0.4 * w2: continue
+                        far = (max(Lf[1][1], Rr[1][1]) if top else min(Lf[1][0], Rr[1][0]))
+                        sc = abs(far - ky) / h2 + (abs(K[1][0] - lx) + abs(K[1][1] - rx)) / w2
+                        if sc < 0.08 and (cut is None or sc < cut[0]):
+                            other = K[0].copy(); other[-1] += (-1 if top else 1) * r * (rx - lx)
+                            cut = (sc, other, K[0], Lf[0], Rr[0]) if top else (sc, K[0], other, Lf[0], Rr[0])
+        if cut is not None:
+            best = cut; CUT[0] = True
+            if os.environ.get("WARP_DEBUG"): print("   frame cut by the photo edge: missing rule from the frame size")
     if best is None or best[0] > float(os.environ.get("WARP_CLOSE", 0.12)): return None
     _, T, B, Lf, R = best
     def X(fh, fv):
@@ -254,6 +275,9 @@ def frame_corners_hough(g, norm):
     area = cv2.contourArea(np.float32(C))
     if area < 0.3 * H * W: return None
     return C
+
+
+CUT = [False]          # the last frame found had one rule outside the photo (warp then follows straight edges)
 
 
 def frame_corners_robust(g, norm):
@@ -401,7 +425,7 @@ def page(n, path):
         h = __import__('morph').open_line(b, 25, 1)
         C0 = C or frame_corners_hough(g, norm) or frame_corners_robust(g, norm)
         if C0 is not None:
-            res = coons([tuple(map(float, c)) for c in C0], h, v, G.SF)
+            res = coons([tuple(map(float, c)) for c in C0], h, v, G.SF, straight_ok=CUT[0] and not C)
             if res is None: note = ' (frame edge tracking failed)'
         if res is None and not C:
             mode = 'paper'; note += ' -> 인쇄 테두리 못 찾음: 원본 탭 › 모서리로 4점 지정 권장'
