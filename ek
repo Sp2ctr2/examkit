@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # examkit runner.  Usage: examkit/ek <command> <exam-dir> [args]
 #   profiles                   list page-format profiles (paper size, columns, frame, footer)
+#   styles                     list output styles (config.json "style": original | suneung | academy | school | clean)
 #   new     <dir> [profile]    create an exam folder (default profile: a4-2col; "auto": picked from the photos by `auto`)
 #   auto    <dir>              ★ one-shot: setup→(detect)→warp→dewarp→layout→OCR draft→(stop for review)→build→QA
 #   detect  <dir>              pick the page-format profile that fits the photos/scans/PDF in <dir>/src
@@ -42,6 +43,8 @@ for r,ds,fs in os.walk(sys.argv[1]):
     [shutil.copy(os.path.join(r,f),os.path.join(t,f)) for f in fs if not os.path.exists(os.path.join(t,f))]" "$1" "$2"; }
 cmd="$1"; shift || true
 if [ "$cmd" = setup ]; then bash "$KIT/setup.sh"; exit; fi
+if [ "$cmd" = styles ]; then "$PY" -c "import json,sys
+for k,v in json.load(open(sys.argv[1],encoding='utf-8')).items(): print('%-10s %-8s %s' % (k, v['label'], v['desc']))" "$KIT/styles/styles.json"; exit; fi
 if [ "$cmd" = profiles ]; then for f in "$KIT"/profiles/*.json; do printf '%-16s %s\n' "$(basename "$f" .json)" "$("$PY" -c "import json,sys;print(json.load(open(sys.argv[1])).get('desc',''))" "$f")"; done; exit; fi
 if [ "$cmd" = selftest ]; then exec "$PY" "$KIT/engine/selftest.py" "$@"; fi
 if [ "$cmd" = ui ]; then exec "$PY" "$KIT/engine/ui_server.py" "$@"; fi
@@ -77,9 +80,14 @@ do_build() {
   "$PY" "$ENG/pdf2img.py" "$EXAM/out/$NAME.pdf" "$EXAM/out/$NAME" 100 jpg & local jpg=$!     # JPGs while QA runs
   echo "PDF: $EXAM/out/$NAME.pdf"
   echo "──────── QA ────────"
+  local style; style=$("$PY" -c "import sys;sys.path.insert(0,sys.argv[1]);import reflow;print(reflow.style_of(reflow.config(sys.argv[2])) or '')" "$ENG" "$EXAM")
+  if [ -n "$style" ]; then     # re-typeset style: no scan to compare with (QA of the original layout: style "original")
+    wait $jpg || { echo "JPG 변환 실패: $EXAM/out/$NAME.pdf"; return 1; }
+    echo "재조판 양식 '$style' — 원본 대조 QA 없음 (원본 양식에서 QA). 내용 검수: $EXAM/doc.json"; return 0
+  fi
   local qa=0; py qa.py || qa=$?
   wait $jpg || { echo "JPG 변환 실패: $EXAM/out/$NAME.pdf"; return 1; }
-  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 1; fi
+  if [ $qa = 0 ]; then echo "QA PASS"; else echo "QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: $EXAM/qa_report.txt, 줄 비교: $EXAM/qa_lines.png)"; return 4; fi   # 4: PDF made, items to check
 }
 
 case "$cmd" in
@@ -88,6 +96,10 @@ case "$cmd" in
     mkdir -p "$EXAM"; EXAM="$(apath "$EXAM")"; export EXAM PYTHONPATH="$ENG$PSEP$EXAM"
     [ -f "$EXAM/config.json" ] || { new_exam auto >/dev/null; echo "config.json 생성됨 (양식은 사진에서 자동 선택 — 직접 고르려면: ek profiles)"; }
     ls "$EXAM"/src/* >/dev/null 2>&1 || { echo "사진/스캔/PDF를 $EXAM/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)"; exit 1; }
+    # a PDF with a real text layer: text, boxes and pictures straight from the PDF (no straightening, no OCR)
+    if [ ! -f "$EXAM/scan/w1.png" ] || grep -q '"source": *"pdftext"' "$EXAM/config.json"; then
+      rc=0; py pdftext.py --auto || rc=$?; [ $rc = 0 ] || [ $rc = 10 ] || exit 1
+    fi
     if ! ls "$EXAM"/scan/w1.png >/dev/null 2>&1; then
       if grep -Eq '"profile_auto": *true' "$EXAM/config.json"; then py detect.py --auto || true; fi   # format from the photos
       py warp.py || { echo "warp 실패 쪽 있음 → corners.json 지정 후 다시 auto"; exit 1; }
@@ -98,7 +110,11 @@ case "$cmd" in
     if grep -lq '«row' "$EXAM"/c/p*.txt 2>/dev/null && { [ -f "$KIT/vendor/ppocr/inference.onnx" ] || command -v tesseract >/dev/null; }; then py ocr.py; fi
     py tidy.py | tail -1 || true
     left=$(placeholders)
-    if [ -n "$left" ]; then echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
+    if [ -n "$left" ]; then
+      if grep -Eq '"review_first": *true' "$EXAM/config.json"; then   # stop for review before the first build
+        echo "검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):"; echo "$left"; py grid.py >/dev/null; echo "좌표 확인용: $EXAM/grid*_top.jpg  ·  미리보기: ek quick + ek check"; exit 2; fi
+      echo "확인 권장 (OCR 초안 그대로 조판):"; echo "$left"
+    fi
     do_build "$@";;
   new)   new_exam "${1:-a4-2col}";;
   detect) py detect.py "$@";;
@@ -123,5 +139,5 @@ case "$cmd" in
       for c in $(seq 0 $((nc-1))); do py sheet.py "$n" "$c" "$EXAM/sheet${n}_$c.png" >/dev/null; done; done
     ls "$EXAM"/sheet*.png;;
   score) py score.py "${1:-25}";;
-  *) sed -n '2,18p' "$0"; exit 1;;
+  *) sed -n '2,19p' "$0"; exit 1;;
 esac

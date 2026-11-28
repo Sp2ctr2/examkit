@@ -1,0 +1,11 @@
+{
+ "original": {"label": "원본 양식", "desc": "원본과 같은 위치·줄바꿈으로 다시 조판 (스캔 좌표 그대로)", "reflow": false},
+ "suneung": {"label": "수능형", "desc": "수능 시험지 느낌: 명조 본문 양쪽 정렬, 고딕 발문, 굵은 문항 번호, 〈보기〉 상자, 가운데 단 구분선, 쪽 분수 상자", "reflow": true,
+             "fonts": ["fmj", "fgt", "ftinos"], "columns": 2},
+ "academy": {"label": "학원형", "desc": "학원 자체제작 느낌: 학원 이름·로고·색(brand), 제목 띠, 이름/점수 칸, 번호 배지, 고딕 본문", "reflow": true,
+             "fonts": ["pretendard", "fnsans"], "columns": 2},
+ "school": {"label": "학교형", "desc": "학교 정기고사 느낌: 이중선 제목 상자, 시행일, 학년·반·번호·성명 칸, 확인란, 바탕체 본문", "reflow": true,
+            "fonts": ["hanb", "fgt", "ftinos", "fmj"], "columns": 2},
+ "clean": {"label": "깔끔형", "desc": "군더더기 없는 현대적 디자인: 세리프 본문, 산세리프 제목, 넉넉한 여백, 회색 강조", "reflow": true,
+           "fonts": ["fnserif", "pretendard", "fnsans", "ftinos"], "columns": 2}
+}

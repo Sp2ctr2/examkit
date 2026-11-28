@@ -177,7 +177,6 @@ export function createStore(FS, root = '/work') {
     const added = []; const now = Date.now();
     for (const ex of exams) {
       let to = ex, k = 2; while (FS.analyzePath(`${root}/${to}`).exists) to = `${ex}-${k++}`;
-      const tx = db.transaction(['data', 'idx'], 'readwrite'); const D = tx.objectStore('data'), I = tx.objectStore('idx');
       const files = [];
       for (const x of ents) {
         if (!x.name.startsWith(ex + '/') || x.name.endsWith('/')) continue;
@@ -187,6 +186,8 @@ export function createStore(FS, root = '/work') {
       }
       const datas = [];
       for (const [, x] of files) datas.push(x.method === 8 ? await inflate(x.data) : x.method === 0 ? x.data.slice() : null);
+      // the transaction only after the awaits above: an IndexedDB transaction ends when its task does
+      const tx = db.transaction(['data', 'idx'], 'readwrite'); const D = tx.objectStore('data'), I = tx.objectStore('idx');
       files.forEach(([path], i) => {
         const d = datas[i]; if (!d || SKIP.test(path)) return;
         const meta = { size: MARK.test(path) ? -1 : d.length, mtime: now };

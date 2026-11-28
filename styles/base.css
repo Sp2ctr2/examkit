@@ -1,0 +1,101 @@
+/* re-typeset output styles: the parts every style shares (engine/reflow.py puts this first, then
+   styles/<style>.css).  Everything typographic is in em of --fs (the body size), so one number scales
+   a style to another paper.  No ::before/::after and no partial opacity: the in-browser painter
+   (web/painter.js) draws elements, borders, backgrounds and text only. */
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff}
+.page{position:relative;overflow:hidden;page-break-after:always;background:#fff}
+.rf-pg{position:absolute;left:0;top:0;width:100%;height:100%;color:#111}
+#rf-src{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none}
+#rf-src .rf-full{position:absolute;left:0;top:0}
+.rf-ctx{font-family:var(--body);font-size:var(--fs);line-height:var(--lh);color:#111;text-align:justify;
+  word-break:normal;overflow-wrap:break-word;-webkit-text-size-adjust:none;font-kerning:normal}
+.rf-col{position:absolute}
+.rf-rule{position:absolute;width:0}
+.rf-head,.rf-foot{position:absolute;left:0;right:0}
+.rf-it{display:flow-root;position:relative}
+.rf-win{overflow:hidden}
+.rf-win>.rf-it{margin-top:0}
+p{margin:0}
+u{text-decoration-thickness:0.06em;text-underline-offset:0.14em;text-decoration-skip-ink:none}
+b,strong{font-weight:700}
+i{font-style:italic}
+.bx{outline:1px solid #111;outline-offset:0.06em;padding:0 0.08em}
+.ul2{text-decoration:underline double;text-underline-offset:0.12em}
+.ft-times,.rf-en{font-family:var(--latin)}
+.mth .katex{font-size:1em}
+.matherr{color:#c00;outline:1px dashed #c00}
+
+/* paragraphs */
+.rf-p{margin:0}
+.rf-p.ind{text-indent:1em}
+.rf-p.gap,.rf-l.gap{margin-top:0.7em}
+.rf-l{text-align:left}
+.rf-c{text-align:center}
+.rf-r{text-align:right}
+.rf-sp{padding-left:2em;text-indent:-2em}
+.rf-spk{font-weight:inherit}
+.rf-item{display:flex;align-items:baseline}
+.rf-item>.rf-mk{flex:none;min-width:1.35em;padding-right:0.3em;text-align:left}
+.rf-item>.rf-tx{flex:1;min-width:0}
+.rf-fn{text-align:right;font-size:0.86em;line-height:1.45;margin-top:0.25em}
+.rf-tab{display:flex;justify-content:space-between;gap:1em}
+.rf-tab.n3{justify-content:space-around}
+.rf-tab>span{white-space:nowrap}
+.rf-blank{display:inline-block;border-bottom:1px solid #111;text-align:center;line-height:1.05;text-indent:0;vertical-align:baseline}
+.rf-fig{text-align:center;margin:0.4em 0;line-height:0}
+.rf-fig img{display:inline-block;max-width:100%;height:auto}
+.rf-fig.fr{float:right;margin:0.2em 0 0.2em 0.8em}
+.rf-fixed{position:relative;margin:0.2em 0;text-align:left;line-height:1.2}
+.rf-fx{position:absolute;white-space:nowrap}
+.rf-tbl{border-collapse:collapse;width:100%;margin:0.45em 0;line-height:1.4;text-align:left}
+.rf-tbl td,.rf-tbl th{border:1px solid #111;padding:0.3em 0.5em;vertical-align:middle}
+.rf-tbl th{font-weight:700;text-align:center;background:#eee}
+.rf-tbl td.c{text-align:center}
+.rf-ans{margin:0.3em 0 0.6em}
+.rf-arow{display:flex;align-items:flex-end;gap:0.4em;min-height:2.3em}
+.rf-arow .pre,.rf-arow .post{flex:none}
+.rf-arow .ln{flex:1;border-bottom:1px solid #111;min-height:1.6em;padding:0 0.2em;text-align:left;line-height:1.5}
+.rf-arow+.rf-arow{margin-top:0.2em}
+
+/* boxes */
+.rf-box{border:1px solid #111;padding:0.65em 0.85em}
+.rf-bogi{position:relative;border:1px solid #111;border-top:none;padding:0.35em 0.85em 0.6em;margin:0.55em 0 0.5em}
+.rf-bogi-t{display:flex;align-items:center;text-align:center;line-height:1.2;height:1.2em;margin:-0.95em -0.85em 0.25em}
+.rf-bogi-t>i{flex:1;height:0;border-top:1px solid #111}
+.rf-bogi-t>span{flex:none;padding:0 0.6em}
+
+/* questions */
+.rf-q .rf-stem{display:flex;align-items:baseline}
+.rf-q .rf-qn{flex:none;min-width:1.7em}
+.rf-q .rf-st{flex:1;min-width:0}
+.rf-q .rf-pt{white-space:nowrap}
+.rf-parts>*{margin-top:0.5em}
+.rf-parts>.rf-bogi{margin-top:0.9em}
+.rf-chs{margin-top:0.4em}
+.rf-ch{display:flex;align-items:baseline;text-align:left}
+.rf-ch>.rf-cn{flex:none;width:1.75em}
+.rf-ch>.rf-ct{flex:1;min-width:0;text-align:justify}
+.rf-chs.g{display:grid;column-gap:0.8em}
+.rf-chs.g2{grid-template-columns:1fr 1fr}
+.rf-chs.g3{grid-template-columns:1fr 1fr 1fr}
+.rf-chs.g5{grid-template-columns:repeat(5,1fr)}
+.rf-chs.g .rf-ct{text-align:left}
+.rf-ctbl{border-collapse:collapse;margin-top:0.4em;line-height:inherit}
+.rf-ctbl td,.rf-ctbl th{padding:0 1.2em 0 0;text-align:left;font-weight:inherit;vertical-align:baseline}
+.rf-ctbl th{padding-bottom:0.1em}
+.rf-ctbl td.cn{padding-right:0.9em}
+.rf-after{margin-top:0.4em}
+
+/* answer key */
+.rf-akey{width:100%}
+.rf-akey .t{text-align:center;font-size:1.6em;font-weight:700;margin:0.4em 0 0.2em}
+.rf-akey .s{text-align:center;margin-bottom:1em}
+.rf-akey table{border-collapse:collapse;margin:0 auto;line-height:1.5}
+.rf-akey td,.rf-akey th{border:1px solid #111;text-align:center;padding:0.15em 0.9em;min-width:3.2em}
+.rf-akey th{background:#eee;font-weight:700}
+.rf-akey .tot{text-align:center;margin-top:0.8em}
+.rf-akey .ess{width:100%;margin-top:1.2em}
+.rf-akey .ess td{text-align:left;padding:0.4em 0.8em}
+.rf-akey .ess td.h{width:6em;text-align:center;font-weight:700;background:#f2f2f2}
+.rf-err{position:absolute;left:5%;top:5%;right:5%;color:#c00;font:12px monospace;white-space:pre-wrap}

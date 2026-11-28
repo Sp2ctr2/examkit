@@ -612,6 +612,22 @@ class H(BaseHTTPRequestHandler):
             out, k = stem + ext, 1
             while os.path.exists(d + '/src/' + out): k += 1; out = f'{stem}_{k:02d}{ext}'
             open(d + '/src/' + out, 'wb').write(data); return self.send(200, dict(ok=True, src=src_files(d)))
+        if k == 'logo' and m in ('POST', 'DELETE'):     # brand image for the re-typeset styles (config brand.logo)
+            cp = d + '/config.json'; c = json.load(open(cp, encoding='utf-8')); br = c.setdefault('brand', {})
+            if m == 'DELETE':
+                if os.path.exists(d + '/brand/logo.png'): os.remove(d + '/brand/logo.png')
+                br.pop('logo', None)
+            else:
+                data = self.body()
+                if len(data) > 4 << 20: raise ValueError('로고는 4MB 이하')
+                import io; from PIL import Image
+                try: im = Image.open(io.BytesIO(data)); im.load()
+                except Exception: raise ValueError('로고: png jpg webp 이미지')
+                im = im.convert('RGBA'); im.thumbnail((800, 800))
+                os.makedirs(d + '/brand', exist_ok=True); im.save(d + '/brand/logo.png', 'PNG', optimize=True)
+                br['logo'] = 'brand/logo.png'
+            json.dump(c, open(cp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+            return self.send(200, dict(ok=True, brand=br))
         if k == 'src' and m == 'DELETE':
             p = safe_path(d, 'src/' + R[1]); os.remove(p); return self.send(200, dict(ok=True, src=src_files(d)))
         if k == 'run' and m == 'POST':

@@ -226,6 +226,7 @@ def drop_edge_fragments(b):
 def pp_lines(bands):
     """PP-OCRv5 per band: text + per-character x/confidence; isolated stray marks at the line ends
     (pencil ticks, X, O, slashes) are cut off where a gap is much wider than the line's normal gaps.
+    Also fills MARKS (per line: the style of every character, see _pp_line) next to CONF.
     Browser: a line read with every model answer known is remembered by its image, so the next model
     round does not work it out again (the result depends on the band and the settings only)"""
     import ppocr
@@ -235,35 +236,48 @@ def pp_lines(bands):
             import hashlib, _ekweb
             L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
             g_ = np.ascontiguousarray(b0)
-            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE)).encode()).hexdigest()
-            if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); continue
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER)).encode()).hexdigest()
+            if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); continue
             m0 = ppocr.misses()
-        text, conf = _pp_line(b0, ppocr)
-        res.append(text); CONF.append(conf)
+        text, conf, marks = _pp_line(b0, ppocr)
+        res.append(text); CONF.append(conf); MARKS.append(marks)
         if ppocr.WEB and ppocr.misses() == m0:
             if len(L_) > 20000: L_.clear()
-            L_[lk] = (text, conf)
+            L_[lk] = (text, conf, marks)
     return res
 
 
+MARKS = []                      # per line of the last ocr_strips call: style of each character (MK)
+RULES = os.environ.get('OCR_RULES', '1') == '1'          # box side rules taken out before reading (no 'I'/'|')
+RINGS = os.environ.get('OCR_RINGS', '1') == '1'          # circled characters: the inside read on its own
+UNDER = os.environ.get('OCR_UNDER', '1') == '1'          # printed underlines -> __..__
+
+
 def _pp_line(b, ppocr):
-    """one band -> (text, confidence %)"""
+    """one band -> (text, confidence %, marks): marks = one style string per character of text ('u':
+    underlined in print, 'x' in a box, '' plain); confidence -1: nothing printed in the band (rules,
+    erased marks, specks only)"""
     b = drop_edge_fragments(b)
+    if RULES: b = drop_rules(b)
     cols = np.where((b < 140).sum(0) > 0)[0]
-    if len(cols):                                   # recognise only the inked extent (wide blanks confuse CTC)
-        b = b[:, max(0, cols[0] - 12):cols[-1] + 13]
+    if not len(cols) or not printed(b): return '', -1.0, ''
+    b = b[:, max(0, cols[0] - 12):cols[-1] + 13]        # recognise only the inked extent (wide blanks confuse CTC)
+    rg = ring_glyphs(b) if RINGS else []
     pad = cv2.copyMakeBorder(b, 6, 6, 10, 10, cv2.BORDER_CONSTANT, value=255)
     m0 = ppocr.misses()
     text, conf, ch = ppocr.recognise(pad)
-    if ppocr.misses() > m0: return '', 0.0            # browser: not read yet, everything below depends on it (next round)
+    rr = read_rings(rg, ppocr)                          # same model round as the line itself
+    if ppocr.misses() > m0: return '', 0.0, ''          # browser: not read yet, everything below depends on it (next round)
     lat = sum(c.isascii() and c.isalpha() for c in text); han = sum('가' <= c <= '힣' for c in text)
+    ul = underlines(b, han >= lat) if UNDER else []
     if STRETCH > 1 and lat >= 6 and lat > 2 * han:      # Latin line: CTC merges doubled letters (tell -> tel)
         p2 = cv2.resize(pad, None, fx=STRETCH, fy=1, interpolation=cv2.INTER_CUBIC)
         t2, c2, ch2 = ppocr.recognise(p2)
-        if ppocr.misses() > m0: return '', 0.0
+        if ppocr.misses() > m0: return '', 0.0, ''
         if t2.strip(): text, conf, ch = t2, c2, [(x / STRETCH, c_, p_) for x, c_, p_ in ch2]
     ch = [(x - 10, c, p) for x, c, p in ch]
-    if CIRCLED: ch = circled_marks(b, ch)
+    if rr: ch = place_rings(ch, rg, rr)
+    elif CIRCLED: ch = circled_marks(b, ch)
     if PUNCT: ch = punct_marks(b, ch)
     vis = [q for q in ch if q[1].strip()]
     if len(vis) >= 4:
@@ -281,9 +295,316 @@ def _pp_line(b, ppocr):
         text = pp_respace([q for q in ch if q[1].strip() and vis[0][0] <= q[0] <= vis[-1][0]], b) or text
     text = strip_tails(text)
     if PUNCT: text = tail_period(b, [q for q in ch if q[1].strip()], text)
-    if circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
-        text = '\ue200 ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
-    return text, conf * 100
+    if not rr and circled_at_start(b) and not re.match(r'^([①-⑳㉠-㉭ⓐ-ⓩ]|\d+\.)', text):
+        text = ' ' + re.sub(r'^(?:[@©®Ⓒⓒ0O][\w)]{0,2}|\(?\d\)?|[(\[{]\S{0,2})\s+', '', text)
+    if not text.strip(): return '', -1.0, ''             # nothing readable: not text (a box corner, a speck)
+    marks = ''
+    if ul:
+        xs = char_x(text, ch)
+        v = sorted(q[0] for q in ch if q[1].strip()); tol = 0.4 * float(np.median(np.diff(v))) if len(v) > 2 else 4
+        marks = _fill_marks(text, [next((k for a, z, k in ul if a - tol <= x <= z + tol), '') if x is not None and
+                                   not CIRCLED_RE.match(c) else '' for x, c in zip(xs, text)])   # ⓐ__..__: the mark outside
+    return text, conf * 100, marks
+
+
+def printed(b):
+    """anything left in the band that can be print: not only long straight lines (rules, blanks)"""
+    ink = (b < 140).astype(np.uint8)
+    h = b.shape[0]
+    hl = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(12, int(0.8 * h))), np.uint8))
+    rest = (ink & ~cv2.dilate(hl, np.ones((5, 3), np.uint8)).astype(bool)).astype(np.uint8)
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
+    return any(st[i, 4] >= 12 and st[i, 3] >= 0.2 * h for i in range(1, nc))
+
+
+def drop_rules(b):
+    """box side rules cut into the band (read as I, |, l, II): straight vertical strokes running from the
+    band's top or bottom edge over most of its height — every letter of the row ends inside the band"""
+    h = b.shape[0]
+    if h < 16: return b
+    ink = (b < 170).astype(np.uint8)
+    v = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(8, int(0.6 * h)), 1), np.uint8))
+    if not v.any(): return b
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(v, connectivity=8)
+    _, lab0, st0, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    kill = np.zeros_like(ink)
+    for i in range(1, nc):
+        x, y, w, hh, a = st[i]
+        if w > max(6, 0.25 * hh) or hh < 0.7 * h or not (y <= 1 or y + hh >= h - 1): continue
+        j = lab0[y + hh // 2, x + int(np.argmax(v[y + hh // 2, x:x + w]))]   # the ink it belongs to: a line alone,
+        if hh >= 0.95 * h or st0[j, 2] <= max(6, 0.3 * h): kill[lab == i] = 1   # not the stroke of a letter (ㅐ ㅖ)
+    if not kill.any(): return b
+    kill = cv2.dilate(kill, np.ones((1, 3), np.uint8))
+    out = b.copy(); out[kill > 0] = 255
+    return out
+
+
+def underlines(b, hangul=True, dbg=False):
+    """printed underlines and boxes around words -> [(x0, x1, 'u' | 'x')] (band px): long thin horizontal
+    strokes (slightly wavy in photos) whose top is level with or below the bottoms of the letters, with
+    letters above most of their length; 'x' when a second such line runs above the same letters (a word in a
+    box).  Not: the bottom strokes of two Hangul letters in a row (higher), a blank to write in (no letters
+    above), a box rule (runs on past the text)"""
+    h, w = b.shape
+    ink = (b < 150).astype(np.uint8)
+    if ink.sum() < 20: return []
+    k = max(16, int(0.9 * h))
+    hl = cv2.morphologyEx(cv2.dilate(ink, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, np.ones((1, k), np.uint8)) & ink
+    if not hl.any(): return []
+    txt = (ink & ~cv2.dilate(hl, np.ones((3, 1), np.uint8)).astype(bool)).astype(np.uint8)
+    rows = txt.sum(1); tcols = np.where(txt.any(0))[0]
+    if len(tcols) < 8: return []
+    top = int(np.where(rows >= 0.15 * rows.max())[0][0])
+    low = h - 1 - txt[::-1, tcols].argmax(0)                 # lowest ink of every inked column
+    base = float(np.percentile(low, 85 if hangul else 50))  # the letters' bottom line (Latin: not the descenders)
+    em = max(8.0, base - top + 1)
+    light = (b < 185).astype(np.uint8)                      # the faint ends of a line
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(hl, connectivity=8)
+    segs = []
+    for i in range(1, nc):
+        x, y, ww, hh, a = st[i]
+        if ww < k or hh > 0.35 * h: continue
+        m = lab[:, x:x + ww] == i
+        tops = m.argmax(0)[m.any(0)]
+        x0_ = _trace(light, int(x), int(m[:, 0].argmax()), -1); x1_ = _trace(light, int(x + ww - 1), int(m[:, -1].argmax()), 1)
+        segs.append([x0_, x1_ + 1, float(np.median(tops))])
+    segs.sort()
+    merged = []
+    for s in segs:                                      # pieces of one wavy line
+        if merged and s[0] - merged[-1][1] <= max(6, 0.5 * em) and abs(s[2] - merged[-1][2]) <= max(4, 0.2 * em):
+            p = merged[-1]; n0, n1 = p[1] - p[0], s[1] - s[0]
+            merged[-1] = [p[0], max(p[1], s[1]), (p[2] * n0 + s[2] * n1) / (n0 + n1)]
+        else: merged.append(s)
+    out = []
+    if dbg: print('  base', base, 'em', em, 'top', top, 'tcols', tcols[0], tcols[-1], 'merged', merged)
+    for x0, x1, yt in merged:
+        d = yt - base
+        if d < (-0.1 if hangul else -0.15) * em or (d < -1 and x1 - x0 < 3 * em) or d > 0.6 * em: continue
+        if x0 < tcols[0] - 0.8 * em or x1 > tcols[-1] + 0.8 * em: continue       # runs past the text: a rule
+        if txt[top:int(base) + 1, x0:x1].any(0).mean() < 0.4: continue            # a blank to fill in
+        roof = [s for s in merged if s[2] < top + 0.25 * em and min(x1, s[1]) - max(x0, s[0]) >= 0.8 * (x1 - x0)
+                and s[1] - s[0] <= 1.6 * (x1 - x0) + em]
+        if roof: x0, x1 = min(x0, roof[0][0]), max(x1, roof[0][1])
+        out.append((x0, x1, 'x' if roof else 'u'))
+    return out
+
+
+SHRINK = float(os.environ.get('OCR_SHRINK', 0.86))
+
+
+def _trace(ink, x, y, step, gap=3):
+    """follow a thin line from column x (row y) while it goes on, over breaks of up to gap px (the opening
+    cuts off its wavy, faint ends); its row follows the line where only the line is inked"""
+    h, w = ink.shape
+    end, miss = x, 0
+    while 0 <= x + step < w and miss <= gap:
+        x += step
+        col = ink[max(0, y - 2):y + 3, x]
+        if not col.any(): miss += 1; continue
+        miss = 0; end = x
+        if col.sum() <= 3: y = max(0, y - 2) + int(np.round(np.mean(np.where(col)[0])))
+    return end
+
+
+def ring_glyphs(b):
+    """circled characters of the band (①, ⓐ, ㉠, Ⓐ ...) -> [(x0, x1, ring height, inside, hough)]: inside = the
+    glyph in the ring, ring removed, tight crop on white, found by Hough.  Found by the ring's inner edge (a round hole at
+    text size with something in it: the ring itself often touches the next letter, a tilde or an underline),
+    and, for rings too thin to be whole, as circles of inked outline standing free (Hough)"""
+    rows = (b < 140).sum(1)
+    if rows.max() < 3: return []
+    on = np.where(rows >= 0.15 * rows.max())[0]; xh = on[-1] - on[0] + 1
+    out = []
+    for thr in (170, 140):                              # thin rings in photos are only whole at the lighter level
+        cs, hier = cv2.findContours((b < thr).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+        if hier is not None: out = _rings(b, cs, hier, xh, out)
+    on = np.where(rows >= 0.05 * rows.max())[0]; ext = on[-1] - on[0] + 1        # ascenders to descenders
+    cs = cv2.HoughCircles(cv2.GaussianBlur(b, (3, 3), 0.8), cv2.HOUGH_GRADIENT, dp=1, minDist=max(4, int(0.6 * ext)),
+                          param1=120, param2=12, minRadius=max(4, int(0.38 * ext)), maxRadius=max(5, int(0.6 * ext)))
+    for cx, cy, r in (cs[0] if cs is not None else []):
+        if any(cx - r < q[1] and q[0] < cx + r for q in out): continue
+        on_, off = _circle_ink(b, cx, cy, r)
+        if on_ < 0.85 or off > 0.15: continue
+        g = _inside(b, int(cx - r), int(cy - r), int(2 * r), int(2 * r), lambda m: cv2.circle(m, (int(round(cx)), int(round(cy))), int(0.78 * r), 1, -1))
+        if g is not None: out.append((int(cx - r - 1), int(cx + r + 1), int(2 * r + 2), g, True))
+    return sorted(out, key=lambda r: r[0])
+
+
+def _circle_ink(b, cx, cy, r):
+    """share of a circle's outline (within 1 px) that is inked, and of the circle 4 px outside it"""
+    h, w = b.shape
+    t = np.linspace(0, 2 * np.pi, 72, endpoint=False); best = 0.0
+    for rr in (r - 1, r, r + 1):
+        xs = np.round(cx + rr * np.cos(t)).astype(int); ys = np.round(cy + rr * np.sin(t)).astype(int)
+        on = np.zeros(len(t), bool)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                on |= b[np.clip(ys + dy, 0, h - 1), np.clip(xs + dx, 0, w - 1)] < 175
+        best = max(best, float(on.mean()))
+    xo = np.clip(np.round(cx + (r + 4) * np.cos(t)).astype(int), 0, w - 1); yo = np.clip(np.round(cy + (r + 4) * np.sin(t)).astype(int), 0, h - 1)
+    return best, float((b[yo, xo] < 175).mean())
+
+
+def _inside(b, x, y, w, hh, draw):
+    """the glyph inside a ring (mask drawn by draw(mask)) -> tight crop on white, or None: empty (o, O, 0, ㅇ),
+    a speck, or off-centre (what is left of the walls of ㅁ / ㅇ: a character sits in the middle of its ring)"""
+    m = np.zeros(b.shape, np.uint8); draw(m)
+    x, y = max(0, x), max(0, y)
+    inner = np.where(m > 0, b, 255).astype(np.uint8)[y:y + hh, x:x + w]
+    if not inner.size or (inner < 140).mean() < 0.04: return None
+    ys, xs = np.where(inner < 150)
+    g = inner[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    if g.shape[0] < 0.3 * hh: return None
+    if abs((xs.min() + xs.max()) / 2 - w / 2) > 0.2 * w or abs((ys.min() + ys.max()) / 2 - hh / 2) > 0.2 * hh: return None
+    return np.where(g > 190, 255, g).astype(np.uint8)
+
+
+def _rings(b, cs, hier, xh, out):
+    for k, c in enumerate(cs):
+        if hier[0][k][3] == -1: continue                                   # holes only
+        hull = cv2.convexHull(c)                                           # (the letter may touch the ring)
+        x, y, w, hh = cv2.boundingRect(hull)
+        if not (max(7, 0.6 * xh) <= hh <= 1.2 * xh and 0.75 <= w / hh <= 1.3): continue
+        area = cv2.contourArea(hull); per = cv2.arcLength(hull, True)
+        if not (0.68 <= area / (w * hh) <= 0.84) or 4 * np.pi * area / max(1, per * per) < 0.93: continue
+        hp = hull.reshape(-1, 2).astype(np.float32)                        # a circle: every point of its outline
+        pts = np.vstack([np.linspace(hp[i], hp[(i + 1) % len(hp)], 6, endpoint=False) for i in range(len(hp))])
+        r = np.hypot(pts[:, 0] - x - w / 2, pts[:, 1] - y - hh / 2)       # as far from the centre (not ㅁ ㅂ ㅇ)
+        if r.std() > 0.09 * r.mean(): continue
+        if any(x < q[1] and q[0] < x + w for q in out): continue           # a second hole of the same ring
+        cx, cy = x + w / 2, y + hh / 2                                     # the ring's inside, shrunk off its edge
+        small = np.round((hull.reshape(-1, 2) - (cx, cy)) * SHRINK + (cx, cy)).astype(np.int32)
+        g = _inside(b, x, y, w, hh, lambda m: cv2.fillPoly(m, [small], 1))
+        if g is None: continue
+        t = max(1, int(round(0.08 * hh)))                                  # ring stroke around the hole
+        out.append((int(x - t), int(x + w + t), int(hh + 2 * t), g, False))
+    return out
+
+
+def read_rings(rg, ppocr):
+    """the insides of the circled characters of a line, in one model call: side by side, each centred in a
+    line 1.25 ring heights high with its own height of white on either side -> per ring [(char, prob)]"""
+    if not rg: return []
+    H = max(int(round(1.25 * r[2])) for r in rg)
+    tiles, spans, x = [], [], 0
+    for x0, x1, hh, g, _ in rg:
+        gh, gw = g.shape
+        if gh > H: g = cv2.resize(g, (max(1, gw * H // gh), H), interpolation=cv2.INTER_AREA); gh, gw = g.shape
+        gap = max(4, gh)
+        t = np.full((H, gap + gw), 255, np.uint8); top = (H - gh) // 2
+        t[top:top + gh, gap:] = g
+        tiles.append(t); spans.append((x + gap / 2, x + gap + gw + gap / 2)); x += gap + gw
+    strip = np.hstack(tiles + [np.full((H, max(4, rg[-1][3].shape[0])), 255, np.uint8)])
+    return ppocr.glyphs(strip, spans)
+
+
+CIRC_OF = {}
+for _i, _c in enumerate('123456789'): CIRC_OF[_c] = chr(0x2460 + _i)
+for _i, _c in enumerate('abcdefghijklmnopqrstuvwxyz'): CIRC_OF[_c] = chr(0x24D0 + _i); CIRC_OF[_c.upper()] = chr(0x24B6 + _i)
+for _i, _c in enumerate('ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ'): CIRC_OF[_c] = chr(0x3260 + _i)
+for _i, _c in enumerate('가나다라마바사아자차카타파하'): CIRC_OF[_c] = chr(0x326E + _i)
+for _c in '①②③④⑤⑥⑦⑧⑨': CIRC_OF[_c] = _c
+
+
+def ring_char(alts, inner_h, ring_h, ref=False):
+    """what the inside was read as -> the circled character (None: unreadable).  Small x-height letters
+    (c o s u v w x z) take their case from their size in the ring; a reading as 6 / 0 with a letter close
+    behind is that letter (ⓑ read as 6).  ref: a reference mark in Korean text (not a choice number), where
+    a Hangul consonant read as a digit or letter is that consonant (ㄱ as 7, ㄴ as L, ㄷ as C, ㄹ as 2)"""
+    if not alts: return None
+    c, p = alts[0]
+    if ref:
+        j = next((a for a, q in alts if 'ㄱ' <= a <= 'ㅎ' and q > 0.03), None) or \
+            {'7': 'ㄱ', 'L': 'ㄴ', 'C': 'ㄷ', 'E': 'ㄷ', '2': 'ㄹ', 'z': 'ㄹ', 'Z': 'ㄹ', 'ㅁ': 'ㅁ', 'D': 'ㅁ', 'H': 'ㅂ', 'A': 'ㅅ'}.get(c)
+        if j: return CIRC_OF.get(j)
+    if c in '60' and len(alts) > 1 and alts[1][0].isascii() and alts[1][0].isalpha() and alts[1][1] > 0.1: c, p = alts[1]
+    if c in 'lI|!': c = '1'                                              # a lone 1 reads as l (ⓛ is not used)
+    if c.isascii() and c.isalpha() and c.lower() in 'cosuvwxz': c = c.lower() if inner_h < 0.55 * ring_h else c.upper()
+    if p < 0.3: return None
+    return CIRC_OF.get(c)
+
+
+def place_rings(ch, rg, rr):
+    """the circled characters read from their insides replace whatever the line reading made of them
+    (ⓐ -> @ / ③ / ②, ⓒ -> ©, ⓑ -> b, ㉠ -> ㄱ, or nothing at all).  In a Korean line a ring after other
+    text (not where a choice number stands: line start, after a wide gap) is a reference mark ㉠ ㉡ .."""
+    han = sum('가' <= q[1] <= '힣' for q in ch) > sum(q[1].isascii() and q[1].isalpha() for q in ch)
+    vis = [q for q in ch if q[1].strip()]
+    gaps = np.diff([q[0] for q in vis]); mg = float(np.median(gaps)) if len(gaps) else 30.0
+    for (x0, x1, hh, g, hough), alts in zip(rg, rr):
+        if hough and not han: continue                  # free-standing circles in Latin text: o e a d .. too
+        before = [q for q in vis if q[0] < x0]
+        ref = han and bool(before) and (x0 - before[-1][0] < 2.5 * mg or bool(CIRCLED_RE.match(before[-1][1]))) \
+            and not (alts and alts[0][0] in '12345' and alts[0][1] > 0.8)
+        c = ring_char(alts, g.shape[0], hh, ref)
+        if not c: continue
+        w = x1 - x0; lo, hi = x0 + 0.15 * w, x1 - 0.15 * w           # what was read there (not the next letter)
+        ch = [q for q in ch if not (lo <= q[0] <= hi and q[1].strip())] + [((x0 + x1) / 2, c, 0.9)]
+    return sorted(ch, key=lambda q: q[0])
+
+
+def char_x(text, ch):
+    """x (band px) of every character of text, from the recogniser's characters ch it was made from (None:
+    added later, e.g. spaces and restored punctuation)"""
+    import difflib
+    vis = [q for q in ch if q[1].strip()]
+    a = ''.join(q[1] for q in vis)
+    idx = [i for i, c in enumerate(text) if not c.isspace()]
+    b_ = ''.join(text[i] for i in idx)
+    xs = [None] * len(text)
+    if len(a) != len(vis): return xs
+    for blk in difflib.SequenceMatcher(None, a, b_, autojunk=False).get_matching_blocks():
+        for k in range(blk.size): xs[idx[blk.b + k]] = vis[blk.a + k][0]
+    return xs
+
+
+def _fill_marks(text, m):
+    """characters without a position (spaces, added punctuation) take the style shared by both neighbours"""
+    m = list(m)
+    for i, c in enumerate(text):
+        if m[i]: continue
+        l = next((m[j] for j in range(i - 1, -1, -1) if m[j] or not text[j].isspace()), '')
+        r = next((m[j] for j in range(i + 1, len(text)) if not text[j].isspace()), '')
+        if l and l == r: m[i] = l
+    return m if any(m) else ''
+
+
+def restyle(src, marks, dst):
+    """marks of src carried over to dst (src edited: junk cut, numbers fixed, spaces changed)"""
+    if not marks or not any(marks): return ''
+    import difflib
+    ia = [i for i, c in enumerate(src) if not c.isspace()]; ib = [i for i, c in enumerate(dst) if not c.isspace()]
+    out = [''] * len(dst)
+    sm = difflib.SequenceMatcher(None, ''.join(src[i] for i in ia), ''.join(dst[i] for i in ib), autojunk=False)
+    for tag, a0, a1, b0, b1 in sm.get_opcodes():
+        if tag == 'equal' or (tag == 'replace' and a1 - a0 == b1 - b0):
+            for k in range(b1 - b0): out[ib[b0 + k]] = marks[ia[a0 + k]]
+    return _fill_marks(dst, out)
+
+
+def markup(text, marks):
+    """__underlined__ / ##boxed## / **bold** runs of text from its per-character marks; a run never starts or ends on a
+    space, and a space inside one has the style both its neighbours share"""
+    if not marks or not any(marks): return text
+    m = list(marks)
+    for i in range(len(text)):
+        if text[i].isspace():
+            l = next((m[j] for j in range(i - 1, -1, -1) if not text[j].isspace()), '')
+            r = next((m[j] for j in range(i + 1, len(text)) if not text[j].isspace()), '')
+            m[i] = ''.join(c for c in l if c in r)
+    out, cur = [], ''
+    for i, c in enumerate(text + ' '):
+        want = m[i] if i < len(text) else ''
+        if want != cur:
+            for k in reversed(cur): out.append(MK[k])
+            for k in want: out.append(MK[k])
+            cur = want
+        if i < len(text): out.append(c)
+    return ''.join(out)
+
+
+MK = {'u': '__', 'x': '##', 'b': '**'}
+CIRCLED_RE = re.compile(r'[①-⑳㉠-㉭㉮-㉻ⓐ-ⓩⒶ-Ⓩ]')          # mark -> markup (build.py _inline), outermost first
 
 
 CIRCLED = os.environ.get('OCR_CIRCLED', '0') == '1'      # experimental: exam fonts vary too much
@@ -620,6 +941,16 @@ def fix_line(t, state):
     return t
 
 
+def junk_line(t, conf):
+    """a row that reads as no words at all: a few symbols / digits without a letter (handwritten scores,
+    ticks, arrows), or two or three letters read with low confidence ('Xn', 'WT')"""
+    core = re.sub(r'\s', '', t)
+    if re.search(r'[가-힣]', core) or re.match(r'^(\d{1,2}\.|[①-⑳㉠-㉭ⓐ-ⓩ]|\[\d|\(\d|[(\[]?[A-Za-z가-힣]\))', core): return False
+    letters = sum(c.isalpha() for c in core)
+    if letters == 0: return len(core) <= 4
+    return len(core) <= 3 and conf < 80
+
+
 def fill(n):
     path = E + f'/c/p{n}.txt'
     if not os.path.exists(path): print(f'p{n}: no c/p{n}.txt (run ek layout first)'); return
@@ -633,7 +964,7 @@ def fill(n):
         m = PH_RE.search(l)
         if m and blk is not None:
             where[i] = len(reqs); reqs.append((blk[1], blk[2], int(m.group(2))))
-    CONF.clear(); texts = ocr_strips(n, reqs)
+    CONF.clear(); MARKS.clear(); texts = ocr_strips(n, reqs)
     out, blk, state, touched, filled = [], None, {'c': 0}, set(), 0
     for i, l in enumerate(L):
         if l.startswith('#'):
@@ -647,9 +978,16 @@ def fill(n):
             pm = re.search(r'[\[(]\s*(\d)\s*(?:점|정|접)\s*[\])]?\s*$|(\d)\s*점\s*[\]1l]?\s*$', t)
             if pm: tail = tail.replace('»[?점]', f'»[{pm.group(1) or pm.group(2)}점]')
             t = POINTS_TAIL.sub('', t)
+        if conf < 0:                                            # nothing printed in the row: skipped (draws nothing)
+            out.append('@'); touched.add(blk[0]); filled += 1; continue
         txt = fix_line(t, state) if t.strip() else ''
+        if txt.strip() and junk_line(txt, conf):             # pencil marks only ('<27', '>', 'X'): skipped
+            out.append('@'); touched.add(blk[0]); filled += 1; continue
         if not txt.strip(): txt = '«OCR 실패 — 직접 입력»'
-        if t.strip() and (conf < LOWCONF or HANJA_GAP.search(txt)): txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
+        else:
+            mk = MARKS[where[i]] if where[i] < len(MARKS) else ''
+            if mk: txt = markup(txt, restyle(texts[where[i]], mk, txt))
+            if conf < LOWCONF or HANJA_GAP.search(txt): txt = f'«OCR? {txt}»'          # unreliable line: QA fails until retyped
         out.append(l[:m.start()] + txt + tail); touched.add(blk[0]); filled += 1
     out = [(l + ' ocr=1') if l.startswith('#') and l[1:].split()[0] in touched and 'ocr=1' not in l else l for l in out]
     open(path, 'w', encoding='utf-8').write('\n'.join(out))

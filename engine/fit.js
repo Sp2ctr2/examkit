@@ -15,6 +15,15 @@ const E = process.env.EXAM, ENG = __dirname, PY = process.env.EK_PY || 'python3'
 const PDF = process.argv[2];
 // EK_LOWMEM=1 (a 512 MB server): no step starts early — one python step or one render at a time
 const LOWMEM = process.env.EK_LOWMEM === '1';
+// a re-typeset style (config.json "style", styles/styles.json): nothing is fitted to the scan — all.py
+// (doc.json -> exam.html in the style), then the final render + PDF
+const REFLOW = (() => {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(E, 'config.json'), 'utf8')).style || 'original';
+    const S = JSON.parse(fs.readFileSync(path.join(ENG, '..', 'styles', 'styles.json'), 'utf8'));
+    return !!(S[s] && S[s].reflow);
+  } catch (e) { return false; }
+})();
 
 class Fail extends Error { constructor(code) { super('exit ' + code); this.code = code; } }
 const kids = new Set();                         // running python steps (stopped if the build fails)
@@ -49,7 +58,7 @@ function allpy(early) {
     const res = await r.go();
     const txt = fs.readFileSync(log, 'utf8');
     if (res.code) { process.stdout.write(txt); throw new Fail(1); }
-    if (show) for (const l of txt.split('\n').slice(0, txt.endsWith('\n') ? -1 : undefined)) if (l.startsWith('[p')) process.stdout.write(l + '\n');
+    if (show) for (const l of txt.split('\n').slice(0, txt.endsWith('\n') ? -1 : undefined)) if (l.startsWith('[p') || l.startsWith('[reflow]')) process.stdout.write(l + '\n');
   } };
 }
 
@@ -68,6 +77,13 @@ function measure() {
   launching.catch(() => {});                    // reported where it is awaited
   let browser;
   try {
+    if (REFLOW) {
+      await allpy(false).go(true);
+      browser = await launching;
+      if (PDF) fs.mkdirSync(path.dirname(PDF), { recursive: true });
+      await pages.render(browser, E, '', PDF);
+      return;
+    }
     await allpy(false).go(true);
     const fitting = py('opt2.py', 'inherit', true);          // reads the scans while the raw render runs
     browser = await launching;

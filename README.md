@@ -72,6 +72,16 @@ examkit/ek ui WORK --port 9000 --host 0.0.0.0   # 다른 기기에서 접속 (�
 * 시험 목록: 검색, ⋯ 메뉴(제목 바꾸기 · 복제 · 삭제 = `.trash` 폴더로 이동). 환경 설정: 라이트/다크/시스템, 단축키(?) 목록.
 * `ek uidemo WORK OUT [시험..]` — 화면의 읽기 전용 정적 사본(JSON+이미지)을 만든다. 공유용 링크에 올리면 편집·처리 없이 둘러볼 수 있다.
 
+## 0-1. 출력 양식 — 원본 양식 / 수능형 / 학원형 / 학교형 / 깔끔형 (`ek styles`)
+
+`config.json`의 `"style"`: `original`(기본, 스캔 좌표 그대로 — 지금까지와 같음) · `suneung` · `academy` · `school` · `clean`.
+재조판 양식은 시험 내용을 구조로 읽어(`engine/docstruct.py` → `doc.json`: 지시문·지문·문항·〈보기〉·선지·그림·표·답란)
+양식 틀에 흘려 넣고(`engine/reflow.py`, `styles/*.css`), 쪽 나누기는 페이지 안에서 한다(`engine/reflow.js`: 문항은 선지와
+떨어지지 않게, 긴 지문·상자는 줄 사이에서 다음 단으로 이어짐, 지시문은 다음 내용과 함께). 그 밖의 키:
+`"paper": "A4"|"B4"`(기본: 프로필 용지), `"columns": 1|2`, `"font_size"`(pt), `"meta": {exam_title, subject, date, period, grade, type}`,
+`"brand": {name, logo: "brand/logo.png"(시험 폴더 기준), color}`(학원형). 정답이 있으면 같은 양식의 정답 쪽이 붙는다.
+원본 대조 QA는 원본 양식에서만 한다.
+
 ## 1. 양식 프로필 (`profiles/*.json`, 자세히: `profiles/README.md`)
 
 | 프로필 | 용도 |

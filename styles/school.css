@@ -1,0 +1,33 @@
+/* 학교형: school exam paper — boxed title (학년도·학기·고사, 과목), date, 학년/반/번호/성명 boxes and 확인란,
+   serif body, column rule, page number and school name at the foot */
+.st-school{--body:"HANBatang","Nanum Myeongjo",serif;--latin:"Tinos","Liberation Serif","HANBatang",serif;--head:"Nanum Gothic",sans-serif;--lh:1.66}
+.st-school .rf-ctx{letter-spacing:0}
+.st-school .rf-it+.rf-it{margin-top:1.4em}
+.st-school .rf-instr{font-family:var(--head);font-weight:700;text-align:left;line-height:1.45}
+.st-school .rf-instr+.rf-it{margin-top:0.7em}
+.st-school .rf-q .rf-qn{font-weight:700}
+.st-school .rf-chs{padding-left:0.6em}
+.st-school .rf-box{border-width:1.3px}
+.st-school .rf-bogi,.st-school .rf-bogi-t>i{border-width:1.3px}
+.st-school .rf-bogi-t>span{letter-spacing:0.3em}
+.st-school .rf-tbl th{background:#e6e6e6;font-family:var(--head)}
+.st-school .rf-rule{border-left:1.3px solid #111}
+.st-school .rf-pass.lang-en,.st-school .lang-en .rf-ct{font-family:var(--latin)}
+/* header */
+.st-school .sc-h{position:relative;font-family:var(--head);font-weight:800;color:#111}
+.st-school .sc-box{border:3px double #111;padding:0.5em 0.8em 0.55em;text-align:center}
+.st-school .sc-t1{font-size:1.85em;line-height:1.3;letter-spacing:0.02em}
+.st-school .sc-t2{font-size:1.85em;line-height:1.3;margin-top:0.1em;letter-spacing:0.08em}
+.st-school .sc-row{display:flex;align-items:stretch;gap:0.8em;margin-top:0.55em;height:2.3em}
+.st-school .sc-date{flex:1;border:1.3px solid #111;display:flex;align-items:center;justify-content:center;font-size:1.05em}
+.st-school .sc-id{border-collapse:collapse;font-size:1.05em;height:100%}
+.st-school .sc-id td{border:1.3px solid #111;text-align:center;padding:0 0.5em;min-width:2.6em}
+.st-school .sc-id td.v{min-width:3.4em}
+.st-school .sc-id td.nm{min-width:6.5em}
+.st-school .sc-stamp{border:1.3px solid #111;width:5.4em;display:flex;flex-direction:column;font-size:0.8em}
+.st-school .sc-stamp div{border-bottom:1.3px solid #111;text-align:center;line-height:1.5}
+.st-school .sc-h2{border-bottom:1.3px solid #111;display:flex;font-size:0.95em;padding-bottom:0.25em}
+.st-school .sc-h2 .s{margin-left:auto}
+.st-school .sc-f{position:relative;font-family:var(--head);font-size:0.95em;line-height:1.4;text-align:center}
+.st-school .sc-f .sch{position:absolute;right:0;top:0;font-weight:700}
+.st-school .rf-akey .t{font-family:var(--head)}

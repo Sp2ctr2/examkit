@@ -66,6 +66,28 @@
     }
   }
 
+  // a box with rounded corners (one radius, the same solid border all round, or none): background + border.
+  // false: not such a box (drawn the square way)
+  function roundBox(ctx, r, st, rad, z) {
+    const w = px(st.borderTopWidth) * z;
+    const sides = ['Top', 'Right', 'Bottom', 'Left'];
+    const same = sides.every((s) => px(st['border' + s + 'Width']) * z === w && st['border' + s + 'Style'] === st.borderTopStyle
+      && st['border' + s + 'Color'] === st.borderTopColor);
+    if (w > 0 && (!same || st.borderTopStyle !== 'solid')) return false;
+    const R = Math.min(rad, r.width / 2, r.height / 2);
+    const path = (x0, y0, x1, y1, q) => {
+      ctx.beginPath(); ctx.moveTo(x0 + q, y0); ctx.lineTo(x1 - q, y0); ctx.arcTo(x1, y0, x1, y0 + q, q);
+      ctx.lineTo(x1, y1 - q); ctx.arcTo(x1, y1, x1 - q, y1, q); ctx.lineTo(x0 + q, y1); ctx.arcTo(x0, y1, x0, y1 - q, q);
+      ctx.lineTo(x0, y0 + q); ctx.arcTo(x0, y0, x0 + q, y0, q); ctx.closePath();
+    };
+    if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; path(r.left, r.top, r.right, r.bottom, R); ctx.fill(); }
+    if (w > 0) {
+      ctx.strokeStyle = st.borderTopColor; ctx.lineWidth = w;
+      path(r.left + w / 2, r.top + w / 2, r.right - w / 2, r.bottom - w / 2, Math.max(0, R - w / 2)); ctx.stroke();
+    }
+    return true;
+  }
+
   function drawSvg(ctx, svg, r) {
     const vb = svg.viewBox && svg.viewBox.baseVal;
     const W = r.width, H = r.height; if (!W || !H) return;
@@ -164,16 +186,73 @@
       return null;
     }
 
+    // text that wraps over several lines (re-typeset styles), or whose element's baseline probe sits on
+    // another line (its last line holds only child elements): each glyph on the baseline of its own line.
+    // The baseline lies a fixed distance below the top of a glyph box for a given font: measured once per
+    // font on a probe outside the page.  Single-line elements (the original layout) keep the probe baseline.
+    const elMode = new Map(), fontOff = new Map();
+    function perLine(run) {
+      const el = run.el;
+      if (elMode.has(el)) return elMode.get(el);
+      const b = BL.get(el); let lo = Infinity, hi = -Infinity, h = 0, on = false;
+      for (const r of runs) {
+        if (r.el !== el) continue;
+        for (const c of r.chars) {
+          if (c[3] < lo) lo = c[3]; if (c[3] > hi) hi = c[3]; h = Math.max(h, c[4] - c[3]);
+          if (c[3] - 1 <= b && b <= c[4] + 1) on = true;
+        }
+      }
+      const m = hi - lo > 0.5 * h || !on;
+      elMode.set(el, m); return m;
+    }
+    function offOf(ch, st, z) {
+      const key = `${st.fontStyle}|${st.fontWeight}|${st.fontSize}|${st.fontFamily}|${ch}`;
+      let o = fontOff.get(key);
+      if (o === undefined) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:absolute;left:-9999px;top:0;white-space:nowrap;line-height:normal;letter-spacing:0';
+        const s = document.createElement('span');
+        s.style.fontStyle = st.fontStyle; s.style.fontWeight = st.fontWeight; s.style.fontSize = st.fontSize; s.style.fontFamily = st.fontFamily;
+        const t = document.createTextNode(ch); s.appendChild(t);
+        const p = document.createElement('span'); p.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+        s.appendChild(p); d.appendChild(s); document.body.appendChild(d);
+        const rg = document.createRange(); rg.setStart(t, 0); rg.setEnd(t, t.length);
+        o = p.getBoundingClientRect().top - rg.getBoundingClientRect().top;
+        d.remove(); fontOff.set(key, o);
+      }
+      return o * z;
+    }
+
     function drawText(run) {
       const el = run.el, st = cs(el);
       if (st.visibility === 'hidden' || st.opacity === '0') return;
       const z = zoomOf(el, sec, zc), sx = sxOf(el, sec, sc);
       const size = px(st.fontSize) * z;
       ctx.font = `${st.fontStyle} ${st.fontWeight} ${size}px ${st.fontFamily}`;
-      const bl = Math.round(BL.get(el) * k) / k;      // browsers put the baseline on a whole device pixel
       const sw = px(st.webkitTextStrokeWidth) * z;
       ctx.fillStyle = st.color; ctx.strokeStyle = st.webkitTextStrokeColor || st.color; ctx.lineWidth = sw;
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+      if (perLine(run)) {
+        const o = offOf(/[\uac00-\ud7a3]/.test(run.chars[0][0]) ? '\uac00' : 'x', st, z), lines = [];
+        for (const ch of run.chars) {
+          const b = Math.round((ch[3] + o) * k) / k;
+          let L = lines[lines.length - 1];
+          if (!L || Math.abs(L.bl - b) > 0.5 * (ch[4] - ch[3])) { L = { bl: b, l: ch[1], r: ch[2] }; lines.push(L); }
+          L.r = ch[2];
+          ctx.save(); ctx.translate(ch[1], L.bl); if (sx !== 1) ctx.scale(sx, 1);
+          ctx.fillText(ch[0], 0, 0); if (sw > 0) ctx.strokeText(ch[0], 0, 0);
+          ctx.restore();
+        }
+        const d = decoOf(el);
+        if (d) {
+          const ds = d.st; const th = (px(ds.textDecorationThickness) || Math.max(1, size / 16)) * zoomOf(d.el, sec, zc);
+          const off = px(ds.textUnderlineOffset) * zoomOf(d.el, sec, zc);
+          ctx.fillStyle = ds.textDecorationColor || st.color;
+          for (const L of lines) ctx.fillRect(L.l, L.bl + off, L.r - L.l, th);
+        }
+        return;
+      }
+      const bl = Math.round(BL.get(el) * k) / k;      // browsers put the baseline on a whole device pixel
       for (const [c, l] of run.chars) {
         ctx.save(); ctx.translate(l, bl); if (sx !== 1) ctx.scale(sx, 1);
         ctx.fillText(c, 0, 0); if (sw > 0) ctx.strokeText(c, 0, 0);
@@ -197,9 +276,13 @@
       const shown = st.visibility !== 'hidden' && st.opacity !== '0';
       if (tag === 'svg') { if (shown) drawSvg(ctx, el, r); return; }
       if (shown && (r.width || r.height)) {
-        if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; ctx.fillRect(r.left, r.top, r.width, r.height); }
-        const coll = (tag === 'td' || tag === 'th') && el.closest('table') && cs(el.closest('table')).borderCollapse === 'collapse';
-        drawBorders(ctx, el, r, st, coll, zoomOf(el, sec, zc));
+        const rad = px(st.borderTopLeftRadius) * zoomOf(el, sec, zc);
+        if (rad > 0 && roundBox(ctx, r, st, rad, zoomOf(el, sec, zc))) { /* rounded box drawn */ }
+        else {
+          if (visible(st.backgroundColor)) { ctx.fillStyle = st.backgroundColor; ctx.fillRect(r.left, r.top, r.width, r.height); }
+          const coll = (tag === 'td' || tag === 'th') && el.closest('table') && cs(el.closest('table')).borderCollapse === 'collapse';
+          drawBorders(ctx, el, r, st, coll, zoomOf(el, sec, zc));
+        }
         if (tag === 'img' && el.complete && el.naturalWidth) ctx.drawImage(el, r.left, r.top, r.width, r.height);
       }
       const clip = st.overflow === 'hidden' && el !== sec && tag !== 'td';
@@ -212,9 +295,12 @@
       if (shown && st.outlineStyle && st.outlineStyle !== 'none' && px(st.outlineWidth)) {
         const zz = zoomOf(el, sec, zc), w = px(st.outlineWidth) * zz, o = px(st.outlineOffset) * zz;
         ctx.fillStyle = st.outlineColor;
-        const x0 = r.left - o - w, y0 = r.top - o - w, x1 = r.right + o + w, y1 = r.bottom + o + w;
-        ctx.fillRect(x0, y0, x1 - x0, w); ctx.fillRect(x0, y1 - w, x1 - x0, w);
-        ctx.fillRect(x0, y0, w, y1 - y0); ctx.fillRect(x1 - w, y0, w, y1 - y0);
+        const fr = el.getClientRects();                // an inline box broken over lines: one outline per piece
+        for (const q of (fr.length > 1 ? fr : [r])) {
+          const x0 = q.left - o - w, y0 = q.top - o - w, x1 = q.right + o + w, y1 = q.bottom + o + w;
+          ctx.fillRect(x0, y0, x1 - x0, w); ctx.fillRect(x0, y1 - w, x1 - x0, w);
+          ctx.fillRect(x0, y0, w, y1 - y0); ctx.fillRect(x1 - w, y0, w, y1 - y0);
+        }
       }
     }
     paintEl(sec);

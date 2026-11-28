@@ -3,7 +3,7 @@
    in:  {type:'init', model}  -> {type:'ready', error?}   (loads the model: right when the runner starts)
         {type:'run', items:[{x: ArrayBuffer of float32 [1,c,48,w], w, c}]}   c = 1: one channel, given to
         the model three times (the engine's line images are grey: its three channels are the same)
-   out: {type:'done', out:[{idx, conf, t, top, topp}]}  (what ppocr.reduce() keeps per line)        */
+   out: {type:'done', out:[{idx, conf, t, top, topp, kidx, kp}]}  (what ppocr.reduce() keeps per line)        */
 import { cachingFetch } from './cache.js?v=893cc3bc11';
 
 self.fetch = cachingFetch;                        // the runtime's wasm and the model: from the cache
@@ -55,7 +55,20 @@ function reduce(d, T, C) {
       top.push([c, v]); top.sort((a, b) => b[1] - a[1] || a[0] - b[0]); if (top.length > 6) top.pop();
     }
   }
-  return { idx, conf, t: best, top: Int32Array.from(top.map((q) => q[0])), topp: Float32Array.from(top.map((q) => q[1])) };
+  // the KS best classes of every step, best first (the alternatives a reading is corrected from)
+  const KS = 4, kidx = new Int32Array(T * KS), kp = new Float32Array(T * KS);
+  for (let k = 0; k < T; k++) {
+    const o = k * C, bi = kidx.subarray(k * KS, k * KS + KS), bp = kp.subarray(k * KS, k * KS + KS);
+    bp.fill(-1);
+    for (let c = 0; c < C; c++) {
+      const v = d[o + c];
+      if (v <= bp[KS - 1]) continue;
+      let j = KS - 1;
+      while (j > 0 && v > bp[j - 1]) { bp[j] = bp[j - 1]; bi[j] = bi[j - 1]; j--; }
+      bp[j] = v; bi[j] = c;
+    }
+  }
+  return { idx, conf, t: best, top: Int32Array.from(top.map((q) => q[0])), topp: Float32Array.from(top.map((q) => q[1])), kidx, kp };
 }
 
 function input(it) {
@@ -80,7 +93,7 @@ onmessage = async (e) => {
     for (const it of m.items) {
       const r = await s.run({ [name]: new ort.Tensor('float32', input(it), [1, 3, 48, it.w]) });
       const t = r[oname]; const [, T, C] = t.dims;
-      const o = reduce(t.data || await t.getData(), T, C); out.push(o); tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer);
+      const o = reduce(t.data || await t.getData(), T, C); out.push(o); tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer, o.kidx.buffer, o.kp.buffer);
       if (t.dispose) t.dispose();
     }
     postMessage({ type: 'done', out }, tr);

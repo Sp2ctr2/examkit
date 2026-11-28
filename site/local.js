@@ -37,7 +37,7 @@
     };
   }
 
-  const ASSETS = {"worker.js": "worker.js?v=d0c12d9f14", "ocrworker.js": "ocrworker.js?v=49af63bfb1", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=db398d6a19", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=6283c26813", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=4675cd5993"};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=b415e4932f", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=7ab7f2f4e7"};   // file -> file?v=<content hash> (engine/webbuild.py)
   const A = (f) => here + (ASSETS[f] || f);
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   const cores = navigator.hardwareConcurrency || 4;
@@ -367,7 +367,7 @@
         else if (m.type === 'failed') rej(new Error(m.error));
         else if (m.type === 'infer') {
           infer(m.items).then((out) => {
-            const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer));
+            const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer, ...(o.kidx ? [o.kidx.buffer, o.kp.buffer] : [])));
             worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
           }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
         }

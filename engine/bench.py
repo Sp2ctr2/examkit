@@ -503,6 +503,7 @@ def run_ek_page(job, d):
         code, out, _ = run_ek(['new', d, base], log, kit=kit)
         cfgp = os.path.join(d, 'config.json'); cfg = json.load(open(cfgp, encoding='utf-8'))
         cfg['title'] = f'{doc} p{pno}'
+        cfg['review_first'] = True                           # measures auto up to the review point (no build)
         if ov: cfg['profile_override'] = ov
         json.dump(cfg, open(cfgp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         code, out, sec = run_ek(['auto', d], log, extra_env=a.get('env'), kit=kit)

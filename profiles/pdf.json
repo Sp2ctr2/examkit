@@ -1,0 +1,12 @@
+{
+  "label": "PDF 원본 (글자 레이어)",
+  "desc": "글자가 들어 있는 PDF(수능·한글/Word 내보내기·examkit 결과): 용지·단·테두리·본문 영역은 PDF에서 읽어 config.json profile_override에 적는다 (ek auto가 자동 선택)",
+  "pick": false,
+  "paper": "A4",
+  "anchor": "scan",
+  "border": null,
+  "columns": 1,
+  "divider": false,
+  "footer": [],
+  "fonts": {"body": "batang"}
+}

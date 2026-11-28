@@ -455,6 +455,8 @@ def page(n, path):
 
 
 if __name__ == '__main__':
+    if G.CFG.get('source') == 'pdftext':      # pages of a text PDF: rendered from the PDF itself, nothing to straighten
+        import pdftext; sys.exit(pdftext.main(['--scan'] + sys.argv[1:]))
     import par
     only = [int(a) for a in sys.argv[1:]]
     jobs = [(n, path) for n, path in enumerate(sources(), 1) if not only or n in only]

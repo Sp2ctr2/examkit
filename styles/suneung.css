@@ -1,0 +1,42 @@
+/* 수능형: serif justified body, gothic bold group instructions, bold question numbers, [N점] after the stem,
+   〈보 기〉 title set into the top rule, centre column rule, CSAT-like header and slashed page fraction */
+.st-suneung{--body:"Nanum Myeongjo","HANBatang",serif;--latin:"Tinos","Liberation Serif","Nanum Myeongjo",serif;--head:"Nanum Gothic",sans-serif;--lh:1.68}
+.st-suneung .rf-ctx{letter-spacing:-0.01em}
+.st-suneung .rf-instr{font-family:var(--head);font-weight:700;line-height:1.45;text-align:left;letter-spacing:-0.02em;padding-bottom:0.15em}
+.st-suneung .rf-it+.rf-it{margin-top:1.55em}
+.st-suneung .rf-instr+.rf-it{margin-top:0.75em}
+.st-suneung .rf-q .rf-qn{font-family:var(--latin);font-weight:700;font-size:1.08em;line-height:1}
+.st-suneung .rf-q .rf-st{letter-spacing:-0.015em}
+.st-suneung .rf-chs{padding-left:0.75em;margin-top:0.5em}
+.st-suneung .rf-cn,.st-suneung .rf-ctbl td.cn{font-family:"HANBatang",var(--body)}
+.st-suneung .rf-ch+.rf-ch{margin-top:0.05em}
+.st-suneung .rf-box{padding:0.75em 0.95em 0.8em}
+.st-suneung .rf-pass.lang-en,.st-suneung .lang-en .rf-ct{font-family:var(--latin)}
+.st-suneung .rf-p.ind{text-indent:0.75em}
+.st-suneung .rf-bogi-t>span{font-family:var(--body);letter-spacing:0.35em;padding:0 0.35em 0 0.7em}
+.st-suneung .rf-tbl th{background:#eee;font-family:var(--head);font-weight:700}
+.st-suneung .rf-rule{border-left:1px solid #111}
+/* header */
+.st-suneung .sn-h{position:relative;font-family:var(--head)}
+.st-suneung .sn-top{position:relative;height:2.2em;text-align:center}
+.st-suneung .sn-exam{display:inline-block;font-size:1.55em;line-height:1.4;letter-spacing:-0.01em;padding-top:0.2em}
+.st-suneung .sn-pn{position:absolute;top:-0.1em;font-family:"Tinos","Nanum Myeongjo",serif;font-weight:700;font-size:3.1em;line-height:1}
+.st-suneung .sn-pn.r{right:0.1em}
+.st-suneung .sn-pn.l{left:0.1em}
+.st-suneung .sn-mid{position:relative;height:3.3em;text-align:center}
+.st-suneung .sn-subj{display:inline-block;font-weight:800;font-size:3em;line-height:1.1;letter-spacing:0.02em}
+.st-suneung .sn-cap{position:absolute;left:0;top:0.75em;border:1.3px solid #111;border-radius:1.2em;padding:0.08em 0.75em 0.02em;font-family:var(--body);font-weight:700;font-size:1.35em;line-height:1.45}
+.st-suneung .sn-type{position:absolute;right:0;top:0.6em;border:1.6px solid #111;border-radius:0.3em;padding:0.12em 0.45em 0.06em;font-weight:800;font-size:1.45em;line-height:1.35;letter-spacing:0.02em}
+.st-suneung .sn-type.l{left:0;right:auto}
+.st-suneung .sn-rule{height:0;border-top:1.6px solid #111}
+.st-suneung .sn-h2 .sn-mid{height:3.1em}
+.st-suneung .sn-h2 .sn-subj{font-size:2.6em}
+.st-suneung .sn-h2 .sn-pn{top:0.1em}
+.st-suneung .sn-h2 .sn-type{top:0.5em}
+/* footer: slashed page fraction */
+.st-suneung .sn-frac{position:relative;margin:0 auto;width:4.4em;height:2.1em;border:1px solid #111;font-family:"Tinos","Nanum Myeongjo",serif;font-weight:700;line-height:1}
+.st-suneung .sn-frac svg{position:absolute;left:0;top:0;width:100%;height:100%}
+.st-suneung .sn-frac line{stroke:#111;stroke-width:1}
+.st-suneung .sn-frac .a{position:absolute;left:0.35em;top:0.15em;font-size:1.05em}
+.st-suneung .sn-frac .b{position:absolute;right:0.3em;bottom:0.12em;font-size:1.05em}
+.st-suneung .rf-akey th{font-family:var(--head)}

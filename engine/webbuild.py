@@ -27,9 +27,9 @@ def zipped(path, files):                                # fixed dates: the same 
 
 
 files = [('engine/' + f, open(os.path.join(ENG, f), 'rb').read()) for f in sorted(os.listdir(ENG))
-         if (f.endswith('.py') and f not in SKIP) or f == 'style.css']
+         if (f.endswith('.py') and f not in SKIP) or f in ('style.css', 'reflow.js')]
 files.append(('engine/datasync.py', b'def restore(root): pass\ndef start(root): pass\n'))
-for d in ('profiles', 'template'):
+for d in ('profiles', 'template', 'styles'):
     for r, ds, fs in sorted(os.walk(os.path.join(KIT, d))):
         ds.sort()
         files += [(os.path.relpath(os.path.join(r, f), KIT), open(os.path.join(r, f), 'rb').read()) for f in sorted(fs)]

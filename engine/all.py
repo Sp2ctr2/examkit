@@ -7,6 +7,9 @@ nums = [int(a) for a in sys.argv[1].split(',')] if len(sys.argv) > 1 else avail
 import rowdet as _rdp, par as _par
 _rdp.prefetch(nums)                      # read + analyse the scans in background threads while the pages are built
 _par.gate()                              # started early by fit.js: wait here until measure.py has written corr/targets
+import reflow as _rf
+if _rf.style_of(_rf.config(E_)):         # a re-typeset style (config "style"): the content flows into its template
+    _rf.build(E_); sys.exit(0)
 from build import *
 MASKS.clear()
 pages = [importlib.import_module(f"p{n}").page() for n in nums]

@@ -351,6 +351,20 @@ def header(title, subj, date):
     return s
 
 QS = [False, False]
+def _draft(line):
+    """a line still carrying OCR draft markers -> what is built from it: «row …» / «OCR 실패 …» (not read)
+    keep their row but draw nothing ('@'), «OCR? text» (unsure) is built as text, an unread points mark
+    »[?점] is dropped"""
+    m = re.match(r'^(\{[^}]*\})?(.*)$', line); pre, t = m.group(1) or '', m.group(2)
+    if '«' not in t and '[?점]' not in t: return line
+    t = re.sub(r'«row \d+ y=\d+»', '', t)
+    t = re.sub(r'«OCR 실패[^«»]*»', '', t)
+    for _ in range(3): t = re.sub(r'«OCR\? ?([^«»]*)»', r'\1', t)
+    t = re.sub(r'\s*»\s*\[\?점\]\s*$', '', t).replace('[?점]', '')
+    t = t.replace('«', '').strip() if '«' in t and '»' not in t.split('«')[-1] else t
+    return pre + t if re.search(r'[0-9A-Za-z\u3131-\u318e\uac00-\ud7a3\u2460-\u24ff\u3200-\u32ff]', t) else pre + '@'
+
+
 def parse(path):
     QS[0] = False; QS[1] = False
     """blocks: '#name x0 x1 y0 y1 [skip=a/b] [size=N]' followed by lines"""
@@ -362,6 +376,7 @@ def parse(path):
             opts = dict(p.split("=") for p in parts[5:])
             cur = dict(name=parts[0], box=tuple(int(v) for v in parts[1:5]), opts=opts, lines=[]); blocks.append(cur); continue
         if not line.strip() or line.startswith("%"): continue
+        line = _draft(line)                                  # OCR draft markers: built as the best reading
         if cur["opts"].get("sq"):
             cur["lines"].append(line.replace("'", "\ue000")); continue
         out = []; inmath = False
@@ -407,7 +422,7 @@ def place_all(n, path):
         skip = tuple(int(v) for v in o["skip"].split("/")) if "skip" in o else ()
         CR[0] = o.get("cr"); CL_[0] = o.get("cl"); CURF[0] = o.get("font")
         blk = place(n, bl["name"], bl["lines"], *bl["box"], skip=skip, size=float(o.get("size", 30)),
-                     thr=float(o.get("thr", 6)), minh=int(o.get("minh", 11)), verbose="v" in o)
+                     thr=float(o.get("thr", 6)), minh=int(o.get("minh", 11)), verbose="v" in o, split=o.get("split") == "1")
         if "font" in o:
             blk = blk.replace('class="ln ', f'class="ln ft-{o["font"]} ')
             pre = f"{n}:{bl['name']}"
@@ -433,8 +448,8 @@ def flags_of(t):
         t = m.group(2)
     return fl, t
 
-def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, verbose=False):
-    rs = [r for i, r in enumerate(rows(n, x0, x1, y0, y1, thr, minh)) if i not in skip]
+def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, verbose=False, split=False):
+    rs = [r for i, r in enumerate(rows(n, x0, x1, y0, y1, thr, minh, split=split)) if i not in skip]   # split=1: touching lines cut (as ek layout drafted them)
     parsed = [flags_of(t) for t in lines]
     for fl, t in parsed:
         if 'y' in fl:
@@ -500,14 +515,14 @@ def place(n, colname, lines, x0, x1, y0, y1, skip=(), size=30, thr=6, minh=11, v
             out += textline(xl, r['y'], h, None, size, "nopl", key, dict(meta, kind='n'))
             size = size_; continue
         if '»' in t and 'sx' in fl:
-            a, b_ = t.split('»')
+            a, b_ = t.rsplit('»', 1)
             trg = TGT.get(key + 'p', {}).get('pr', xr) - 90
             h = f'<span class="sxf" data-tr="{trg:.1f}" style="display:inline-block;transform-origin:0 50%;letter-spacing:1.5px;word-spacing:3px">{inline(a)}</span>'
             out += textline(xl, r['y'], h, None, size, "nopl", key, dict(meta, kind='L'))
             out += rtext(fl.get('p', xr + 2), r['y'], inline(b_), size, "", key + "p", dict(meta, kind='P'))
             size = size_; continue
         if '»' in t:
-            a, b = t.split('»'); pxx = fl.get('p', xr + 2)
+            a, b = t.rsplit('»', 1); pxx = fl.get('p', xr + 2)
             out += textline(xl, r['y'], inline(a), (pxx - 75 - xl), size, "shr", key, dict(meta, kind='L'))
             out += rtext(fl.get('p', xr + 2), r['y'], inline(b), size, "", key + "p", dict(meta, kind='P'))
         else:

@@ -34,6 +34,7 @@ def _profiles(kit):
         name = os.path.basename(f)[:-5]
         try: out[name] = geom.load_profile(name)
         except Exception: pass
+        if out.get(name, {}).get('pick') is False: out.pop(name)       # e.g. 'pdf': set by pdftext.py, never picked from photos
     return out
 
 

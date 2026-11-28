@@ -10,7 +10,7 @@
    Messages to the page:     {type:'render', id, req}  (lay out exam.html and draw it: web/local.js)
                              {type:'infer', id, items} (run the OCR model: web/local.js)              */
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.mjs';
-import { createStore, preload } from './store.js?v=e987dac9f2';
+import { createStore, preload } from './store.js?v=fa0115d4d1';
 import { cachingFetch, cached, prefetch, has } from './cache.js?v=893cc3bc11';
 
 const PYO = 'https://cdn.jsdelivr.net/pyodide/v0.29.0/full/';
@@ -108,7 +108,7 @@ async function init(b, A) {
   store = createStore(py.FS, '/work');
   await store.load(saved); lap('exams');
   if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)))
-    py.runPython("import os; os.environ['EK_MEMO_MB'] = '40'");      // less cached on phones (memory)
+    py.runPython("import os; os.environ['EK_MEMO_MB'] = '40'; os.environ['EK_OCR_PAGES'] = '1'");      // less cached, one page read at a time on phones (memory)
   py.runPython("import sys; sys.path.insert(0, '/kit/engine'); import webrt; webrt.init()");
   rt = py.pyimport('webrt'); lap('init');
   store.setBusy(() => { const b = rt.busy(); if (b && b.toJs) { const a = b.toJs(); b.destroy(); return a; } return Array.from(b || []); });

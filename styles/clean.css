@@ -1,0 +1,28 @@
+/* 깔끔형: minimal modern — serif body, sans headings, generous spacing, no column rule, quiet grey accents */
+.st-clean{--body:"Noto Serif KR","Nanum Myeongjo",serif;--latin:"Tinos","Noto Serif KR",serif;--head:"Pretendard Variable","Pretendard","Noto Sans KR",sans-serif;--lh:1.72}
+.st-clean .rf-ctx{color:#1a1a1a;letter-spacing:-0.01em}
+.st-clean .rf-it+.rf-it{margin-top:1.8em}
+.st-clean .rf-instr{font-family:var(--head);font-weight:600;color:#444;text-align:left;line-height:1.45;padding-bottom:0.35em;border-bottom:1px solid #d0d0d0}
+.st-clean .rf-instr+.rf-it{margin-top:0.85em}
+.st-clean .rf-q .rf-qn{font-family:var(--head);font-weight:700;color:#111;min-width:1.9em}
+.st-clean .rf-pt{font-family:var(--head);font-size:0.88em;color:#666}
+.st-clean .rf-chs{margin-top:0.6em;padding-left:0.2em}
+.st-clean .rf-ch+.rf-ch{margin-top:0.12em}
+.st-clean .rf-box{border:none;border-left:2px solid #222;background:#f5f5f3;padding:0.8em 1em 0.85em 1.05em}
+.st-clean .rf-bogi{border-color:#888}
+.st-clean .rf-bogi-t>i{border-top-color:#888}
+.st-clean .rf-bogi-t>span{font-family:var(--head);font-weight:600;font-size:0.9em;letter-spacing:0.15em;color:#444}
+.st-clean .rf-tbl td,.st-clean .rf-tbl th{border-color:#bbb}
+.st-clean .rf-tbl th{background:#f0f0ee;font-family:var(--head);font-weight:600}
+.st-clean .rf-pass.lang-en,.st-clean .lang-en .rf-ct{font-family:var(--latin)}
+/* header */
+.st-clean .cl-h{position:relative;font-family:var(--head);color:#111}
+.st-clean .cl-meta{font-size:0.92em;color:#777;letter-spacing:0.04em}
+.st-clean .cl-row{display:flex;align-items:flex-end;margin-top:0.25em;padding-bottom:0.55em;border-bottom:1px solid #222}
+.st-clean .cl-title{font-weight:700;font-size:2.3em;line-height:1.15;letter-spacing:-0.025em}
+.st-clean .cl-sub{font-weight:400;font-size:1.05em;color:#555;margin-left:0.8em;padding-bottom:0.25em}
+.st-clean .cl-name{margin-left:auto;font-size:0.95em;color:#444;padding-bottom:0.2em}
+.st-clean .cl-name span{display:inline-block;min-width:7em;border-bottom:1px solid #999;margin-left:0.4em}
+.st-clean .cl-h2{display:flex;font-size:0.85em;color:#888;border-bottom:1px solid #ddd;padding-bottom:0.3em}
+.st-clean .cl-h2 .p{margin-left:auto}
+.st-clean .cl-f{position:relative;text-align:center;font-family:var(--head);font-size:0.85em;color:#888}

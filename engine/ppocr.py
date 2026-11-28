@@ -45,13 +45,20 @@ def _load():
     return _S
 
 
+KS = 4                                                  # alternatives kept per time step
+
+
 def reduce(prob, k=6):
     """(T, C) class probabilities -> what recognise() / candidates() use: best class and its probability per
-    step, the step most likely to be a character and its k best non-blank classes"""
+    step, the step most likely to be a character and its k best non-blank classes, and the KS best classes
+    of every step with their probabilities (the alternatives a reading is corrected from: ocr.py, lexicon.py)"""
     idx = prob.argmax(1).astype(np.int32); conf = prob.max(1).astype(np.float32)
     t = int((1 - prob[:, 0]).argmax()); p = prob[t].copy(); p[0] = 0
     top = np.argsort(-p)[:k]
-    return idx, conf, t, top.astype(np.int32), p[top].astype(np.float32)
+    kidx = np.argpartition(-prob, KS, 1)[:, :KS]
+    kp = np.take_along_axis(prob, kidx, 1); o = np.argsort(-kp, 1)
+    return idx, conf, t, top.astype(np.int32), p[top].astype(np.float32), \
+        np.take_along_axis(kidx, o, 1).astype(np.int32), np.take_along_axis(kp, o, 1).astype(np.float32)
 
 
 def _infer(x):
@@ -71,7 +78,8 @@ def _pending(key, x):
     import _ekweb
     _ekweb.PENDING[key] = x; _S['miss'] = _S.get('miss', 0) + 1
     T = max(1, x.shape[3] // 8)
-    return np.zeros(T, np.int32), np.ones(T, np.float32), 0, np.zeros(1, np.int32), np.zeros(1, np.float32)
+    return np.zeros(T, np.int32), np.ones(T, np.float32), 0, np.zeros(1, np.int32), np.zeros(1, np.float32), \
+        np.zeros((T, KS), np.int32), np.zeros((T, KS), np.float32)
 
 
 def _infer_band(gray_band, height):
@@ -100,20 +108,47 @@ def _input(gray_band, height):
     return ((img - 0.5) / 0.5).transpose(2, 0, 1)[None]
 
 
-def recognise(gray_band, height=48):
-    """gray line image (white background) -> (text, mean_conf, [(x_center_px_in_band, char, conf)])"""
+def recognise(gray_band, height=48, alts=False):
+    """gray line image (white background) -> (text, mean_conf, [(x_center_px_in_band, char, conf)]);
+    alts=True: each character also with its alternatives [(char, prob)] best first (the best classes of the
+    time steps it was read at, blank and space left out)"""
     chars = _chars()
     h, w = gray_band.shape[:2]
     if h < 4 or w < 4: return '', 0.0, []
-    idx, conf, *_ = _infer_band(gray_band, height); T = len(idx)
+    r = _infer_band(gray_band, height); idx, conf = r[0], r[1]; T = len(idx)
+    kidx, kp = (r[5], r[6]) if len(r) > 6 else (idx[:, None], conf[:, None])
     out, last = [], 0
     for t, (i, c) in enumerate(zip(idx, conf)):
         if i != 0 and i != last:
-            out.append(((t + 0.5) * w / T, chars[i] if i < len(chars) else '', float(c)))
+            out.append([(t + 0.5) * w / T, chars[i] if i < len(chars) else '', float(c)] + ([{}] if alts else []))
+        if alts and i != 0 and out:
+            a = out[-1][3]
+            for j, q in zip(kidx[t], kp[t]):
+                if 0 < j < len(chars) - 1 and q > a.get(chars[j], 0): a[chars[j]] = float(q)
         last = i
-    text = ''.join(ch for _, ch, _ in out)
-    mc = float(np.mean([c for *_, c in out])) if out else 0.0
+    out = [tuple(o[:3]) + ((sorted(o[3].items(), key=lambda q: -q[1]),) if alts else ()) for o in out]
+    text = ''.join(o[1] for o in out)
+    mc = float(np.mean([o[2] for o in out])) if out else 0.0
     return text, mc, out
+
+
+def glyphs(gray_band, spans, height=48):
+    """a line of separate glyphs -> per x span (band px) of it [(char, prob)] best first: the classes of the
+    time step in the span most likely to be a character (blank left out; a lone glyph between white gaps is
+    often read as blank by the line decoder, while its class is still the best non-blank one there)"""
+    chars = _chars()
+    h, w = gray_band.shape[:2]
+    if h < 4 or w < 4: return [[] for _ in spans]
+    r = _infer_band(gray_band, height); idx = r[0]; T = len(idx)
+    if len(r) < 7: return [[] for _ in spans]
+    kidx, kp = r[5], r[6]
+    nb = 1 - np.where(kidx == 0, kp, 0).sum(1)             # probability of a character at each step
+    out = []
+    for a, z in spans:
+        t0 = max(0, int(a * T / w)); t1 = min(T, max(t0 + 1, int(np.ceil(z * T / w))))
+        t = t0 + int(nb[t0:t1].argmax())
+        out.append([(chars[j], float(q)) for j, q in zip(kidx[t], kp[t]) if 0 < j < len(chars) - 1])
+    return out
 
 
 def candidates(gray_band, k=6, height=48):
@@ -121,5 +156,5 @@ def candidates(gray_band, k=6, height=48):
     chars = _chars()
     h, w = gray_band.shape[:2]
     if h < 4 or w < 4: return []
-    *_, top, tp = _infer_band(gray_band, height)
+    top, tp = _infer_band(gray_band, height)[3:5]
     return [(chars[i] if i < len(chars) else '', float(p)) for i, p in zip(top[:k], tp[:k])]
