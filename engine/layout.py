@@ -507,6 +507,32 @@ def tidy_head(h):
 
 
 # ------------------------------------------------------------------ analysis
+def stroke_masks(I, exclude, ytop, tall=50, band=8):
+    """ink components taller than a printed line (no printed glyph is) -> small rectangles over the parts of
+    them that lie where there is little other ink (between lines), merged band by band"""
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(I, connectivity=8)
+    out = []
+    for i in range(1, nc):
+        x, y, w, h, a = (int(v) for v in st[i])
+        if h < tall or h > 700 or y < ytop or a < 60: continue
+        if a > 0.35 * w * h: continue                                   # a solid blob (picture piece), not a stroke
+        if any(e[0] - 10 <= x and x + w <= e[2] + 10 and e[1] - 10 <= y and y + h <= e[3] + 10 for e in exclude): continue
+        sub = lab[y:y + h, x:x + w] == i
+        cur = None
+        for yy in range(0, h, band):
+            m = sub[yy:yy + band]
+            xs = np.where(m.any(0))[0]
+            if not len(xs): cur = None; continue
+            r0 = (x + int(xs[0]) - 2, y + yy, x + int(xs[-1]) + 3, y + min(h, yy + band))
+            other = I[r0[1]:r0[3], max(0, r0[0]):r0[2]].astype(bool).sum() - int(m.sum())
+            if other > 0.15 * (r0[2] - r0[0]) * (r0[3] - r0[1]): cur = None; continue   # printed text there: keep
+            if cur is not None and abs(cur[0] - r0[0]) < 12 and abs(cur[2] - r0[2]) < 12:
+                cur[0] = min(cur[0], r0[0]); cur[2] = max(cur[2], r0[2]); cur[3] = r0[3]
+            else:
+                cur = list(r0); out.append(cur)
+    return [tuple(m) for m in out]
+
+
 def block_rows(n, B, split):
     """the rows `ek build` will detect in block B (build.place: rows(n, x0, x1, y0, y1, thr, minh))"""
     return rows(n, B['x0'], B['x1'], B['y0'], B['y1'], THR, MINH, split=split)
@@ -566,15 +592,18 @@ def analyse(n):
                 masks.append((B['tx'] - B['gap'] // 2, B['y0'] - 24, B['tx'] + B['gap'] // 2, B['y0'] + 20))
     page['rects'] = rects
     # answer blanks
-    bl = find_blanks(o, Hall, cols, rects + [dict(x0=t[0], x1=t[2], y0=t[1], y1=t[3]) for t in tb_boxes], ytop, figs + tb_boxes)
+    bl = find_blanks(o, [T for Hc in colH for T in Hc], cols, rects + [dict(x0=t[0], x1=t[2], y0=t[1], y1=t[3]) for t in tb_boxes], ytop, figs + tb_boxes)
     page['blanks'] = bl
     for B in bl:
         x1m = (B['dot'][0] + 8) if B['dot'] else B['x1'] + 3
         y0m = min(B['y'] - 33, B['label'][1] - 3) if B['label'] else B['y'] - 33
         masks.append((B['x0'] - 3, y0m, x1m, B['y'] + 6))
+    # handwriting strokes taller than a printed line (circles, arrows, ticks across lines): masked in thin
+    # bands where they cross the blank between lines, so the printed rows separate again
+    I = rowdet.ink(n)
+    masks += stroke_masks(I, figs + tb_boxes, ytop)
     rowdet.MASKS[n] = [list(m) for m in masks]
     # rows per column, junk rows (pencil, the continuation label) masked
-    I = rowdet.ink(n)
     for ci, (x0, x1) in enumerate(cols):
         rs = rows(n, x0, x1, ytop, FRAME[3] - 12, split=True)
         for r in rs:
@@ -722,7 +751,10 @@ def emit(page, o, force=False):
         L.append(s)
     fig_m = {(f[0] - 6, f[1] - 6, f[2] + 6, f[3] + 6) for f in page['figs']}
     other = [m for m in page['masks'] if tuple(m) not in fig_m]
-    for m in other: L.append(f'    s += mask({n}, {int(m[0])}, {int(m[1])}, {int(m[2])}, {int(m[3])})')
+    if len(other) > 8:                                                     # handwriting: one line
+        L.append(f'    for m in {[[int(v) for v in m[:4]] for m in other]}: s += mask({n}, *m)')
+    else:
+        for m in other: L.append(f'    s += mask({n}, {int(m[0])}, {int(m[1])}, {int(m[2])}, {int(m[3])})')
     L.append(f'    s += place_all({n}, W + "/c/p{n}.txt")')
     L.append('    return s')
     T = ['% auto-generated skeleton: replace each «…» with the line text (keep line order)']

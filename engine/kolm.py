@@ -50,3 +50,10 @@ def logp(s, pad=True):
         if lp is None: lp = M['uni'][c] - M['N'] - 2.6
         tot += lp
     return tot
+
+
+def pair(a, b):
+    """log2 count of the syllable pair ab (None: never seen)"""
+    M = _load(); i, j = M['idx'].get(a), M['idx'].get(b)
+    if i is None or j is None: return None
+    return _get(M['bk'], M['bv'], i * M['V'] + j)
