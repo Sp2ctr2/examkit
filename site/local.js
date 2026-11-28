@@ -37,7 +37,7 @@
     };
   }
 
-  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=7b905bfa72", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=82347b0b04"};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=a318c169de", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=e5a0ed2cfb"};   // file -> file?v=<content hash> (engine/webbuild.py)
   const A = (f) => here + (ASSETS[f] || f);
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   const cores = navigator.hardwareConcurrency || 4;

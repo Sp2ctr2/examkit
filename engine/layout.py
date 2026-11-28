@@ -440,10 +440,13 @@ def find_blanks(o, H, cols, boxes, ytop, exclude):
                     dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
                 elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
                     tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
-            if dot is None and tail is None:            # a full stop printed on the rule's end
-                e = o[y - 5:y, x1 - 12:x1 + 2] < 130; f = o[y - 5:y, x1 - 45:x1 - 14] < 130
-                if 2 <= e.sum() <= 30 and not f.any():
-                    xs_ = np.where(e.any(0))[0]; dot = (x1 - 12 + int(xs_[0]), y - 3)
+            if dot is None and tail is None:            # a full stop printed just above the rule's end
+                rr = np.where((o[y - 8:y + 9, x1 - 60:x1 - 25] < 130).mean(1) > 0.5)[0]
+                top = y - 8 + int(rr[0]) if len(rr) else y - 1
+                e = o[top - 12:top, x1 - 22:x1 + 8] < 130; f = o[top - 12:top, x1 - 70:x1 - 24] < 130
+                if 3 <= e.sum() <= 40 and not f.any():
+                    ys_, xs_ = np.where(e)
+                    if xs_.max() - xs_.min() < 10: dot = (x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean()))
             out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
     return out
 

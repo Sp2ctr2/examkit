@@ -16,7 +16,7 @@ out = os.path.abspath(sys.argv[1])
 os.makedirs(out + '/model', exist_ok=True)
 
 # engine bundle for the worker (/kit inside Pyodide)
-SKIP = {'kolm_build.py', 'bench.py', 'selftest.py', 'usertest.py', 'ui_demo.py', 'webbuild.py', 'synth.py', 'datasync.py'}
+SKIP = {'kolm_build.py', 'bold_build.py', 'bench.py', 'selftest.py', 'usertest.py', 'ui_demo.py', 'webbuild.py', 'synth.py', 'datasync.py'}
 
 
 def zipped(path, files):                                # fixed dates: the same files make the same zip (hash)

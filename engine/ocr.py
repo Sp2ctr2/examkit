@@ -314,41 +314,72 @@ def _pp_line(b, ppocr):
     return text, conf * 100, marks
 
 
-BOLD = os.environ.get('OCR_BOLD', '0') == '1'     # off: word/line stroke width is not reliable enough on photos
-BOLD_T = float(os.environ.get('OCR_BOLD_T', 1.3))       # bold: strokes this much heavier than the page's words
+BOLD = os.environ.get('OCR_BOLD', '1') == '1'     # bold words (emphasis like 않은 / 부정행위로); whole lines are not reliable on photos
+BOLD_LINE = os.environ.get('OCR_BOLD_LINE', '0') == '1'
+BOLD_P = float(os.environ.get('OCR_BOLD_P', 0.9))      # bold: the classifier at least this sure
+# logistic regression on bold_feats, fitted to synthetic words (regular / bold Myeongjo, Gothic, Noto, Tinos,
+# Arimo; blurred, noised, rescaled like photographed print)
+BOLD_W = np.array([40.1419, 3.1717, -27.7303, 8.2761, -0.6686, 19.3124, -1.3588, -0.3944, -9.108], np.float32)
 WEIGHTS = []                    # per line: [(first char, last char + 1, stroke width, script)] of its words
 
 
 def word_weights(b, text, xs):
-    """stroke width of every word of a line, measured without a threshold: 2 x ink mass / edge length
-    (both from the grey image, so blur and contrast cancel out)"""
-    g = b.astype(np.float32); bg = float(np.percentile(g, 90))
-    d = np.clip(bg - g, 0, None); d[d < 0.25 * bg] = 0
-    gy, gx = np.gradient(np.clip(bg - g, 0, None)); e = np.hypot(gx, gy)
+    """probability of bold for every word of a line (bold_feats + BOLD_W)"""
+    v = sorted(x for x in xs if x is not None); gap = float(np.median(np.diff(v))) if len(v) > 2 else 10.0
     ink = (b < 150).astype(np.uint8)                       # underlines, box and blank lines are not letters
     hl = cv2.morphologyEx(cv2.dilate(ink, np.ones((3, 1), np.uint8)), cv2.MORPH_OPEN, np.ones((1, max(16, int(0.9 * b.shape[0]))), np.uint8))
-    hl = cv2.dilate(hl, np.ones((5, 3), np.uint8)) > 0; d[hl] = 0; e[hl] = 0
-    v = sorted(x for x in xs if x is not None); gap = float(np.median(np.diff(v))) if len(v) > 2 else 10.0
+    g = b.copy(); g[cv2.dilate(hl, np.ones((5, 3), np.uint8)) > 0] = 255
     out = []
     for m in re.finditer(r'\S+', text):
         p = [xs[k] for k in range(m.start(), m.end()) if xs[k] is not None]
         if len(p) < 2 or sum(c.isalpha() for c in m.group()) < 2: continue        # ①, ※, a lone letter: too little
         a, z = int(max(0, min(p) - 0.5 * gap)), int(max(p) + 0.5 * gap) + 1
-        mass, edge = d[:, a:z].sum(), e[:, a:z].sum()
-        if edge < 50 * gap: continue                     # too little ink to judge
         han = sum('가' <= c <= '힣' for c in m.group()) >= sum(c.isascii() and c.isalpha() for c in m.group())
-        out.append((m.start(), m.end(), float(2 * mass / edge), 'k' if han else 'l'))
+        f = bold_feats(g[:, a:z], han)
+        if f is not None: out.append((m.start(), m.end(), float(1 / (1 + np.exp(-float(f @ BOLD_W)))), 'k' if han else 'l'))
     return out
 
 
+def bold_feats(g, han):
+    """features of one word's grey crop (white paper, dark print) for the bold classifier (BOLD_W):
+    stroke width from ink mass / edge length and from the distance transform, ink cover, darkness — the
+    widths relative to the letters' height, so the size does not matter"""
+    g = g.astype(np.float32); bg = float(np.percentile(g, 95))
+    d = np.clip(bg - g, 0, None)
+    prof = (d > 0.35 * bg).sum(1)
+    if prof.max() < 2: return None
+    on = np.where(prof >= 0.15 * prof.max())[0]; em = float(on[-1] - on[0] + 1)
+    if em < 8: return None
+    gy, gx = np.gradient(d); e = np.hypot(gx, gy).sum()
+    dd = d.copy(); dd[dd < 0.25 * bg] = 0
+    sw1 = 2 * dd.sum() / max(1.0, e) / em
+    ink = (g < bg - 0.45 * (bg - float(np.percentile(g, 2)))).astype(np.uint8)
+    body = ink[on[0]:on[-1] + 1]; cols = np.where(body.any(0))[0]
+    cover = float(body[:, cols[0]:cols[-1] + 1].mean()) if len(cols) else 0.0
+    dt = cv2.distanceTransform(ink, cv2.DIST_L2, 5)
+    sw2 = 2 * float(np.mean(dt[ink > 0])) / em if ink.any() else 0.0
+    dark = (bg - float(np.percentile(g, 3))) / max(1.0, bg)
+    return np.array([sw1, cover, sw2, dark, float(han), sw1 * han, cover * han, sw2 * han, 1.0], np.float32)
+
+
+def _boldable(w):
+    """a word worth marking bold: two or more Hangul syllables, or a Latin word of four letters or more
+    (short words and lone signs give the stroke-width classifier too little ink)"""
+    return len(re.findall(r'[가-힣]', w)) >= 2 or len(re.findall(r'[A-Za-z]', w)) >= 4
+
+
 def bold_marks(text, weights, med, marks):
-    """'b' on the words whose strokes are clearly heavier than the page's (per script)"""
-    if not weights or not med: return marks
+    """'b' on the words the classifier is sure are bold and its neighbours are not, or on the whole line
+    when nearly all its words are"""
+    if not weights: return marks
     m = list(marks) if marks else [''] * len(text)
-    r = [w / med[sc] for i0, i1, w, sc in weights if med.get(sc)]
-    if len(r) < 2 or np.median(r) < BOLD_T or np.mean(np.array(r) >= BOLD_T - 0.1) < 0.75: return marks
-    for k, c in enumerate(text):                             # the whole line is set in bold
-        if not c.isspace() and 'b' not in m[k]: m[k] += 'b'
+    ps = np.array([w for _, _, w, _ in weights]); mid = float(np.median(ps))
+    if BOLD_LINE and len(ps) >= 2 and mid >= BOLD_P and (ps >= 0.6).mean() >= 0.75: spans = [(0, len(text))]
+    else: spans = [(i0, i1) for i0, i1, w, _ in weights if w >= BOLD_P and w - mid >= 0.35 and len(ps) >= 3 and _boldable(text[i0:i1])]
+    if not spans: return marks
+    for i0, i1 in spans:
+        for k in range(i0, min(i1, len(text))):
+            if not text[k].isspace() and 'b' not in m[k]: m[k] += 'b'
     return _fill_marks(text, m)
 
 
