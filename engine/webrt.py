@@ -252,7 +252,8 @@ async def fit(d, pdf, log, job=None):
 
 
 async def tick(job):
-    persist()
+    try: await js.ekPersistNow()           # saved before the next step: a page closed mid-job resumes from here
+    except Exception: persist()
     await asyncio.sleep(0)                              # let the page's requests in between steps
     if job and job.get('cancel'): raise Cancelled()
 
@@ -344,6 +345,17 @@ async def auto(d, log, args, job):
     if not os.path.exists(d + '/config.json'): ek_new(d)
     if not [p for p in glob.glob(d + '/src/*') if os.path.isfile(p)]:
         log.write(f'사진/스캔/PDF를 {d}/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)\n'); return 1
+    total = len(U.sources(d)) if U else 0
+    have = _scan_pages(d)
+    missing = [k for k in range(1, total + 1) if k not in have] if have else []
+    if have and missing:                     # resumed after the page was closed mid-way: only what is missing
+        await _need_pdf_tools(d)
+        log.write(f'이어서: {missing}쪽 펴기\n')
+        inproc('warp.py', missing, d, out=log); await tick(job)
+    if have and _anchor(d) != 'scan':         # dewarp interrupted: the pages without a pre-dewarp copy
+        undone = [k for k in _scan_pages(d) if not os.path.exists(d + f'/scan/w{k}_raw.png')]
+        if undone:
+            log.write(f'이어서: {undone}쪽 물결 보정\n'); inproc('dewarp.py', undone, d, out=log); await tick(job)
     if not os.path.exists(d + '/scan/w1.png'):
         await _need_pdf_tools(d)
         t0 = time.time()

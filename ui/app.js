@@ -446,6 +446,7 @@ async function runStep(step, args = [], exam = S.cur) {
     if (S.dirty && exam === S.cur) await save();
     const j = await api(`exams/${enc(exam)}/run`, J('POST', { step, args }));
     S.job = j; S.jobLog = ''; showJob(j); renderPipeline(); renderNotice(); poll(j.id, 0);
+    if (window.EKLocal) store.set('ek.resume', JSON.stringify({ exam, step, args, t: Date.now() }));   // see boot: resume
     return j;
   } catch (e) { fail(e); return null; }
 }
@@ -457,6 +458,7 @@ async function poll(id, since) {
   body.textContent += j.log; body.scrollTop = body.scrollHeight; S.jobLog += j.log;
   S.job = j; showJob(j);
   if (j.running) return setTimeout(() => poll(id, j.size), 600);
+  try { const r = JSON.parse(store.get('ek.resume') || 'null'); if (r && r.exam === j.exam && r.step === j.step) localStorage.removeItem('ek.resume'); } catch (e) { /* */ }
   renderPipeline();
   applyLog(j.exam, j.step, S.jobLog);
   const t = stepLabel(j.step); const wait = S.waiters[id]; delete S.waiters[id];
@@ -481,7 +483,18 @@ function jobStage(j) {
   if (!last) return pages.size ? `펴기 ${pages.size}/${Math.max(pages.size, S.sources.length)}` : '';
   return { warp: '물결 보정', dewarp: '레이아웃', layout: '글자 인식', ocr: '정리' }[last] || '';
 }
+/* while a job runs in this browser the screen stays on (a phone that sleeps stops the page) */
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (S.job && S.job.running) keepAwake(true); });
 function showJob(j) {
+  if (window.EKLocal) keepAwake(!!j.running);
   const st = j.running ? 'run' : j.code === 0 ? 'ok' : j.code === 2 ? 'review' : 'bad';
   $('#log').dataset.state = st;
   const word = j.running ? '실행 중' : j.code === 0 ? '완료' : j.code === 2 ? '검수 필요' : `실패 (${j.code})`;
@@ -1366,4 +1379,13 @@ $('#logoutBtn').onclick = async () => { await fetch(API + '/api/logout', { metho
   await loadExams(S.cur);
   const jobs = await api('jobs'); const live = jobs.find((j) => j.running && j.exam === S.cur);
   if (live) { S.job = live; showJob(live); renderPipeline(); poll(live.id, 0); }
+  // the phone closed the page during a job (it does that to pages in the background): start it again;
+  // steps skip what is already done (straightened pages, layout drafts)
+  else if (window.EKLocal) {
+    let r = null; try { r = JSON.parse(store.get('ek.resume') || 'null'); } catch (e) { /* */ }
+    if (r && Date.now() - r.t < 12 * 3600e3 && S.exams.some((x) => x.name === r.exam) && !jobs.some((j) => j.running)) {
+      if (r.exam !== S.cur) await loadExams(r.exam);
+      toast('중단된 작업 이어서 진행'); runStep(r.step, r.args || [], r.exam);
+    } else localStorage.removeItem('ek.resume');
+  }
 })().catch(fail);

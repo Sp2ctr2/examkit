@@ -16,6 +16,7 @@ self.katex = katex;
 /* ---------------------------------------------------------------- persistence (IndexedDB: web/store.js) */
 let store = null;
 self.ekPersist = () => { if (store) store.persistSoon(); };
+self.ekPersistNow = () => (store ? store.persistNow() : Promise.resolve());   // between the steps of a job
 
 /* ---------------------------------------------------------------- page renders */
 let rid = 0; const waiting = new Map();
