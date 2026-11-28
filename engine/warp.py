@@ -96,8 +96,19 @@ def frame_corners(norm):
     return [X(fT, fL), X(fT, fR), X(fB, fR), X(fB, fL)]
 
 
-def paper_mask(g):
-    """largest bright region (the sheet) as a filled mask, full resolution"""
+def flat_page(n, col, what):
+    """the image as the page: deskew, trim dark margins, scale to the page (scan mode, and the fallback)"""
+    wc, ang = flat(col); wg = ink_levels(normalise(cv2.cvtColor(wc, cv2.COLOR_BGR2GRAY)))
+    for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):
+        if os.path.exists(E + q): os.remove(E + q)
+    cv2.imwrite(E + f'/scan/w{n}.png', wg); cv2.imwrite(E + f'/scan/wc{n}.png', wc)
+    return f'page {n}: {what}, deskew {ang:+.1f}°'
+
+
+def paper_mask(g, loose=False, col=None):
+    """largest bright region (the sheet) as a filled mask, full resolution.
+    loose: second try for cluttered photos (hands, shadows, objects on the sheet's edge): a smaller sheet
+    is accepted and its convex outline is used"""
     H, W = g.shape; s = 900 / max(H, W)
     sm = cv2.GaussianBlur(cv2.resize(g, None, fx=s, fy=s, interpolation=cv2.INTER_AREA), (0, 0), 3)
     _, m = cv2.threshold(sm, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -106,11 +117,17 @@ def paper_mask(g):
     nc, lab, st, _ = cv2.connectedComponentsWithStats(m)
     if nc < 2: return None
     i = 1 + int(np.argmax(st[1:, 4]))
-    if st[i, 4] < 0.25 * m.size: return None
+    if st[i, 4] < (0.15 if loose else 0.25) * m.size: return None
     m = (lab == i).astype(np.uint8) * 255
     cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     c = max(cs, key=cv2.contourArea)
-    if cv2.contourArea(c) < 0.93 * cv2.contourArea(cv2.convexHull(c)): return None   # shadows / clutter: not a clean sheet
+    if loose:
+        hull = cv2.convexHull(c)
+        if cv2.contourArea(c) < 0.75 * cv2.contourArea(hull): return None
+        x, y, w, h = cv2.boundingRect(hull)
+        if w * h > 0.97 * m.size: return None          # the 'sheet' is the whole frame: no edge to follow
+        c = hull
+    elif cv2.contourArea(c) < 0.93 * cv2.contourArea(cv2.convexHull(c)): return None   # shadows / clutter: not a clean sheet
     m = np.zeros_like(m); cv2.drawContours(m, [c], -1, 255, -1)
     return cv2.resize(m, (W, H), interpolation=cv2.INTER_NEAREST)
 
@@ -201,7 +218,7 @@ def frame_corners_hough(g, norm):
                        + 0.01 * (T[2] + B[2] + Lf[2] + R[2])
                     if best is None or sc < best[0]: best = (sc, T[0], B[0], Lf[0], R[0])
     if os.environ.get("WARP_DEBUG"): print("   best", None if best is None else round(best[0], 3))
-    if best is None or best[0] > 0.12: return None
+    if best is None or best[0] > float(os.environ.get("WARP_CLOSE", 0.12)): return None
     _, T, B, Lf, R = best
     def X(fh, fv):
         x = w2 / 2
@@ -346,11 +363,7 @@ def page(n, path):
     g = cv2.cvtColor(col, cv2.COLOR_BGR2GRAY)
     mode = ANCHOR; note = ''
     if mode == 'scan':
-        wc, ang = flat(col); wg = ink_levels(normalise(cv2.cvtColor(wc, cv2.COLOR_BGR2GRAY)))
-        for q in (f'/scan/w{n}_raw.png', f'/scan/wc{n}_raw.png'):
-            if os.path.exists(E + q): os.remove(E + q)
-        cv2.imwrite(E + f'/scan/w{n}.png', wg); cv2.imwrite(E + f'/scan/wc{n}.png', wc)
-        return f'page {n}: flat scan, deskew {ang:+.1f}°', True
+        return flat_page(n, col, 'flat scan'), True
     norm = normalise(g)
     C = manual.get(str(n)); res = None
     if mode == 'frame':
@@ -362,11 +375,15 @@ def page(n, path):
             res = coons([tuple(map(float, c)) for c in C0], h, v, G.SF)
             if res is None: note = ' (frame edge tracking failed)'
         if res is None and not C:
-            mode = 'paper'; note += ' -> no printed frame found, using paper edges'
+            mode = 'paper'; note += ' -> 인쇄 테두리 못 찾음: 원본 탭 › 모서리로 4점 지정 권장'
     if mode == 'paper':
         m = paper_mask(g)
-        if m is None and not C:
-            return f'page {n}: paper not found -> add corners for "{n}" to corners.json', False
+        if m is None and not C: m = paper_mask(g, loose=True)
+        if m is None and not C:          # no clear sheet edge (scan, screenshot, page filling the photo): whole image
+            hint = ''
+            if ANCHOR == 'paper' and frame_corners_hough(g, norm) is not None:
+                hint = ' — 인쇄 테두리가 보임: 설정에서 테두리 양식(…-frame 또는 학교 양식)을 고르면 더 정확'
+            return flat_page(n, col, f'종이 가장자리 못 찾음, 사진 전체 사용{hint} (원본 탭 › 모서리로 4점 지정 가능)'), True
         C0 = C or paper_corners(m)
         eb = edge_band(m) if m is not None else np.zeros_like(g)
         rect = (0, 0, PW, PH) if ANCHOR != 'frame' else (0, 0, PW, PH)

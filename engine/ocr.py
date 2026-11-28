@@ -53,7 +53,14 @@ LOWCONF = float(os.environ.get('OCR_LOWCONF', 55))
 
 def clean_ink(n):
     """scan with handwriting suppressed: masks whitened, coloured pen strokes and light pencil
-    strokes (lighter than printed ink, judged per connected stroke) removed"""
+    strokes (lighter than printed ink, judged per connected stroke) removed
+    (kept across the OCR model rounds in the browser: memo)"""
+    import memo
+    tag = f'clean{INK},{SAT},{os.environ.get("OCR_RAW", "")},{MASKS.get(n, [])!r}'
+    return memo.cached(tag, E + f'/scan/w{n}.png', lambda: _clean_ink(n))
+
+
+def _clean_ink(n):
     g = cv2.imread(E + f'/scan/w{n}.png', 0).copy()
     col = cv2.imread(E + f'/scan/wc{n}.png')
     for (a, b, c, d) in MASKS.get(n, []): g[int(b):int(d), int(a):int(c)] = 255

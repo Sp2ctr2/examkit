@@ -122,6 +122,35 @@
     return out;
   }
 
+  /* ------------------------------------------------------------ OCR: several model runners in parallel */
+  let pool = null, oid = 0; const owait = new Map();
+  function ocrPool() {
+    if (pool) return pool;
+    const hc = navigator.hardwareConcurrency || 4;
+    const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
+    const n = Math.max(1, Math.min(mobile ? 2 : 6, hc - 1));
+    pool = Array.from({ length: n }, () => {
+      const w = new Worker(here + 'ocrworker.js', { type: 'module' });
+      w.onmessage = (e) => { const r = owait.get(e.data.id); owait.delete(e.data.id); if (r) (e.data.error ? r.no(new Error(e.data.error)) : r.ok(e.data.out)); };
+      w.onerror = (e) => { for (const [id, r] of owait) if (r.w === w) { owait.delete(id); r.no(new Error(e.message || 'OCR')); } };
+      return w;
+    });
+    return pool;
+  }
+  // lines [{x: ArrayBuffer float32 [1,3,48,w], w}] -> per line the reduced model output, in order
+  async function infer(items) {
+    const P = ocrPool(); const parts = P.map(() => ({ idx: [], cost: 0 }));
+    items.map((_, i) => i).sort((a, b) => items[b].w - items[a].w).forEach((i) => {
+      const p = parts.reduce((a, b) => (a.cost <= b.cost ? a : b)); p.idx.push(i); p.cost += items[i].w;
+    });
+    const res = new Array(items.length);
+    await Promise.all(parts.map((p, k) => (p.idx.length ? new Promise((ok, no) => {
+      const id = ++oid; owait.set(id, { ok, no, w: P[k] });
+      P[k].postMessage({ type: 'run', id, model: here + 'model/rec.onnx', items: p.idx.map((i) => items[i]) }, p.idx.map((i) => items[i].x));
+    }).then((out) => p.idx.forEach((i, j) => { res[i] = out[j]; })) : null)));
+    return res;
+  }
+
   /* ------------------------------------------------------------ photos */
   async function prepareFile(f) {
     const heic = /\.(heic|heif)$/i.test(f.name) || /heic|heif/i.test(f.type);
@@ -155,6 +184,12 @@
             if (m.type === 'progress') ui.set(m.text, m.pct);
             else if (m.type === 'ready') res();
             else if (m.type === 'failed') rej(new Error(m.error));
+            else if (m.type === 'infer') {
+              infer(m.items).then((out) => {
+                const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer));
+                worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
+              }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
+            }
             else if (m.type === 'render') {
               try {
                 const r = await render(m.req);

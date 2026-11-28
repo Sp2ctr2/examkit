@@ -24,7 +24,7 @@ with zipfile.ZipFile(out + '/engine.zip', 'w', zipfile.ZIP_DEFLATED) as z:
     y = yaml.safe_load(open(KIT + '/vendor/ppocr/inference.yml', encoding='utf-8'))
     z.writestr('vendor/ppocr/chars.json', json.dumps([str(c) for c in y['PostProcess']['character_dict']], ensure_ascii=False))
 shutil.copy(KIT + '/vendor/ppocr/inference.onnx', out + '/model/rec.onnx')
-for f in ('local.js', 'worker.js', 'store.js', 'sw.js', 'painter.js', 'favicon.svg', 'sample.jpg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'): shutil.copy(os.path.join(WEB, f), os.path.join(out, f))
+for f in ('local.js', 'worker.js', 'ocrworker.js', 'store.js', 'sw.js', 'painter.js', 'favicon.svg', 'sample.jpg', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'): shutil.copy(os.path.join(WEB, f), os.path.join(out, f))
 font = KIT + '/vendor/pretendard/PretendardVariable.woff2'
 if os.path.exists(font): shutil.copy(font, out + '/pretendard.woff2')
 

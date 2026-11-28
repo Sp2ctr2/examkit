@@ -889,8 +889,10 @@ $('#cornerDlg').addEventListener('close', () => { window.onmousemove = null; win
 function openNew() {
   if (DEMO) return fail(new Local(LOCAL_ONLY));
   const d = $('#newDlg'); const f = $('#newForm'); f.reset(); f.name.dataset.auto = '1';
-  $('#newProfile').innerHTML = S.profiles.map((p) => `<option value="${esc(p.name)}" ${p.name === 'a4-2col' ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  $('#newProfileDesc').textContent = S.profiles.find((p) => p.name === 'a4-2col')?.desc || '';
+  const last = store.get('ek.profile'); const def = S.profiles.some((p) => p.name === last) ? last : 'a4-2col';
+  const label = (p) => (p.desc || p.name).split(/[:(—]/)[0].trim().slice(0, 40);
+  $('#newProfile').innerHTML = S.profiles.map((p) => `<option value="${esc(p.name)}" ${p.name === def ? 'selected' : ''}>${esc(label(p))} · ${esc(p.name)}</option>`).join('');
+  $('#newProfileDesc').textContent = S.profiles.find((p) => p.name === def)?.desc || '';
   d.showModal();
 }
 $('#newTitle').addEventListener('input', (e) => {
@@ -934,6 +936,7 @@ $('#newDlg').addEventListener('close', async () => {
   const f = $('#newForm');
   try {
     const e = await api('exams', J('POST', { name: f.name.value.trim(), title: f.title.value.trim(), profile: f.profile.value }));
+    store.set('ek.profile', f.profile.value);                 // the next new exam starts with the same format
     S.tab = 'src'; await loadExams(e.name); toast('새 시험을 만들었습니다. 사진이나 PDF를 끌어다 놓으세요');
   } catch (err) { fail(err); }
 });

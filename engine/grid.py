@@ -1,7 +1,7 @@
 """Overview of straightened pages with a coordinate grid (for picking box/row coordinates)."""
 import cv2, numpy as np, os, glob
 E = os.environ['EXAM']
-for p in sorted(glob.glob(E + '/scan/wc*.png')):
+for p in sorted(q for q in glob.glob(E + '/scan/wc*.png') if '_raw' not in q):     # not the pre-dewarp copies
     n = os.path.basename(p)[2:-4]; im = cv2.imread(p)
     for x in range(0, im.shape[1], 50):
         c = (0, 0, 255) if x % 500 == 0 else ((255, 120, 120) if x % 100 == 0 else (255, 220, 220))

@@ -151,8 +151,8 @@ def _restore(d, snap):
 async def _read_pending():
     import numpy as np
     items = list(_ekweb.PENDING.items()); _ekweb.PENDING.clear()
-    for i in range(0, len(items), 24):
-        part = items[i:i + 24]
+    for i in range(0, len(items), 64):
+        part = items[i:i + 64]
         res = await js.ekInfer(to_js([memoryview(x.ravel().view(np.uint8)) for _, x in part]), to_js([int(x.shape[3]) for _, x in part]))
         b = lambda v: bytes(v.to_py())
         for (k, _), r in zip(part, res):
@@ -164,16 +164,16 @@ async def _read_pending():
 
 async def model_step(script, args, d, log, env=None):
     """run a step that may read text with the OCR model until every line it asks for has been read"""
-    out = ''
+    out = ''; T0 = time.time()
     for rnd in range(6):
         snap = _snapshot(d); _ekweb.PENDING.clear()
         rc, out = inproc(script, args, d, env=env)
         if not _ekweb.PENDING: break
         _restore(d, snap)
-        n = len(_ekweb.PENDING)
-        log.write(f'(글자 인식: {n}줄)\n'); log.flush()
+        n = len(_ekweb.PENDING); t0 = time.time()
         await _read_pending()
-    log.write(out); log.flush()
+        log.write(f'(글자 인식: {n}줄, {time.time() - t0:.1f}s)\n'); log.flush()
+    log.write(out); log.write(f'({script} {time.time() - T0:.1f}s)\n'); log.flush()
     return rc
 
 
@@ -346,10 +346,12 @@ async def auto(d, log, args, job):
         log.write(f'사진/스캔/PDF를 {d}/src/ 에 쪽 순서대로 넣으세요 (01.jpg, 02.jpg … 또는 exam.pdf)\n'); return 1
     if not os.path.exists(d + '/scan/w1.png'):
         await _need_pdf_tools(d)
+        t0 = time.time()
         if inproc('warp.py', (), d, out=log)[0]:
-            log.write('warp 실패 쪽 있음 → corners.json 지정 후 다시 auto\n'); return 1
-        await tick(job)
-        if _anchor(d) != 'scan': inproc('dewarp.py', (), d, out=log); await tick(job)
+            log.write('펴기 실패 쪽 있음 → 원본 탭 › 모서리로 4점 지정 후 다시 자동 처리\n'); return 1
+        log.write(f'(warp.py {time.time() - t0:.1f}s)\n'); await tick(job)
+        if _anchor(d) != 'scan':
+            t0 = time.time(); inproc('dewarp.py', (), d, out=log); log.write(f'(dewarp.py {time.time() - t0:.1f}s)\n'); await tick(job)
     lay = [n for n in _scan_pages(d) if not os.path.exists(d + f'/c/p{n}.txt')]
     if lay:
         if await model_step('layout.py', lay, d, log): return 1

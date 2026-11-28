@@ -8,7 +8,6 @@ import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodi
 import katex from 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.mjs';
 import { createStore } from './store.js';
 
-const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 let py = null, rt = null, base = '', readyResolve, readyReject;
 const ready = new Promise((res, rej) => { readyResolve = res; readyReject = rej; });
 const say = (text, pct) => postMessage({ type: 'progress', text, pct });
@@ -27,45 +26,15 @@ self.ekRender = (req) => new Promise((resolve, reject) => {
   postMessage({ type: 'render', id, req: { ...req, files } }, tr);
 });
 
-/* ---------------------------------------------------------------- OCR model (onnxruntime-web) */
-let ort = null, sess = null;
-async function session() {
-  if (sess) return sess;
-  say('글자 인식 모델 준비 중', null);
-  ort = ort || await import(ORT + 'ort.wasm.min.mjs');
-  ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
-  const model = await (await fetch(base + 'model/rec.onnx')).arrayBuffer();
-  sess = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], logSeverityLevel: 3 });
-  return sess;
-}
-// lines: float32 inputs (bytes) of shape [1,3,48,w] -> per line the numbers ppocr.reduce() keeps
-self.ekInfer = async (arrays, widths) => {
-  const s = await session(); const out = [];
-  const name = s.inputNames[0], oname = s.outputNames[0];
-  const A = arrays.toJs ? arrays.toJs() : arrays, W = widths.toJs ? widths.toJs() : widths;
-  for (let i = 0; i < A.length; i++) {
-    const b = A[i]; const f = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-    const r = await s.run({ [name]: new ort.Tensor('float32', f, [1, 3, 48, W[i]]) });
-    const t = r[oname]; const [, T, C] = t.dims; const d = t.data;
-    const idx = new Int32Array(T), conf = new Float32Array(T); let best = 0, bv = -1;
-    for (let k = 0; k < T; k++) {
-      let m = -1, mi = 0; const o = k * C;
-      for (let c = 0; c < C; c++) { const v = d[o + c]; if (v > m) { m = v; mi = c; } }
-      idx[k] = mi; conf[k] = m;
-      const nb = 1 - d[o]; if (nb > bv) { bv = nb; best = k; }
-    }
-    const row = d.subarray(best * C, best * C + C); const top = [];
-    for (let c = 1; c < C; c++) {                         // 6 best non-blank classes at that step
-      const v = row[c];
-      if (top.length < 6 || v > top[top.length - 1][1]) {
-        top.push([c, v]); top.sort((a, b) => b[1] - a[1] || a[0] - b[0]); if (top.length > 6) top.pop();
-      }
-    }
-    out.push({ idx: new Uint8Array(idx.buffer), conf: new Uint8Array(conf.buffer), t: best,
-      top: new Uint8Array(Int32Array.from(top.map((q) => q[0])).buffer), topp: new Uint8Array(Float32Array.from(top.map((q) => q[1])).buffer) });
-  }
-  return out;
-};
+/* ---------------------------------------------------------------- OCR model: run by the page's pool of
+   model workers (web/ocrworker.js, several cores at once) */
+let iid = 0; const iwait = new Map();
+self.ekInfer = (arrays, widths) => new Promise((ok, no) => {
+  const A = Array.from(arrays), W = Array.from(widths);
+  const items = A.map((b, i) => ({ x: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), w: W[i] }));
+  const id = ++iid; iwait.set(id, { ok, no });
+  postMessage({ type: 'infer', id, items }, items.map((it) => it.x));
+});
 
 self.ekEnsure = async (pkg) => { say('PDF 도구 준비 중', null); await py.loadPackage(pkg); };
 
@@ -123,6 +92,10 @@ onmessage = (e) => {
   const m = e.data;
   if (m.type === 'init') init(m.base).catch((err) => { postMessage({ type: 'failed', error: String(err && err.message || err) }); readyReject(err); });
   else if (m.type === 'api') api(m, e.ports[0]);
+  else if (m.type === 'inferred') {
+    const w = iwait.get(m.id); iwait.delete(m.id);
+    if (w) (m.error ? w.no(new Error(m.error)) : w.ok(m.out));
+  }
   else if (m.type === 'rendered') {
     const w = waiting.get(m.id); waiting.delete(m.id);
     if (w) (m.error ? w.reject(new Error(m.error)) : w.resolve(m.result));
