@@ -23,8 +23,8 @@ def load(n):
     o = cv2.imread(E + f'/scan/w{n}.png', 0)
     b = (o < 120).astype(np.uint8)
     bl = (o < 185).astype(np.uint8)          # ruled lines are often faint grey
-    v = cv2.morphologyEx(bl, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 80)))
-    h = cv2.morphologyEx(bl, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+    v = __import__('morph').open_line(bl, 80, 0)
+    h = __import__('morph').open_line(bl, 90, 1)
     return o, b, v, h
 
 

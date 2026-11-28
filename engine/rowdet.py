@@ -22,9 +22,12 @@ def gray(n):
         except Exception: pass
     return _read(n)
 def _ink(n):
+    import memo
+    return memo.cached('ink', R+f'w{n}.png', lambda: _ink0(n))
+def _ink0(n):
     o=_read(n); b=(o<110).astype(np.uint8)
-    v=cv2.morphologyEx(b,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(1,34)))
-    h=cv2.morphologyEx(b,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(120,1)))
+    v=__import__('morph').open_line(b, 34, 0)
+    h=__import__('morph').open_line(b, 120, 1)
     t=(b&(1-cv2.dilate(h|v,np.ones((9,9),np.uint8)))).astype(np.uint8)
     nc,lab,st,_=cv2.connectedComponentsWithStats(t)
     small=st[:,4]<6; small[0]=False; t[small[lab]]=0

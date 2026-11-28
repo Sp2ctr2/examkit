@@ -19,7 +19,7 @@ import os, sys, io, re, json, glob, time, types, runpy, shutil, asyncio, traceba
 
 ENG = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(ENG)
 WORK = os.environ.get('EK_WORK', '/work')
-os.environ.update(EK_JOBS='1', PYTHONUTF8='1', EK_ROOT_LABEL='이 기기의 브라우저에 저장')
+os.environ.update(EK_JOBS='1', PYTHONUTF8='1', EK_ROOT_LABEL='이 기기의 브라우저에 저장', EK_TRASH='0')
 os.makedirs(WORK, exist_ok=True)
 if ENG not in sys.path: sys.path.insert(0, ENG)
 
@@ -229,22 +229,25 @@ class Cancelled(Exception): pass
 async def fit(d, pdf, log, job=None):
     """engine/fit.js: all.py -> raw render -> opt2.py -> render -> 3 x (measure.py, all.py, render)
     -> measure.py -> all.py -> final render + PDF"""
-    _allpy(d, log, True)
-    await tick(job); await render(d, 'raw')
-    rc, out = inproc('opt2.py', (), d); log.write(out); log.flush()
+    T = {}
+    def t(k, t0): T[k] = T.get(k, 0) + time.time() - t0
+    t0 = time.time(); _allpy(d, log, True); t('html', t0)
+    await tick(job); t0 = time.time(); await render(d, 'raw'); t('render', t0)
+    t0 = time.time(); rc, out = inproc('opt2.py', (), d); t('opt2', t0); log.write(out); log.flush()
     if rc: raise StepFail(rc)
-    await tick(job); await render(d, 'render')
+    await tick(job); t0 = time.time(); await render(d, 'render'); t('render', t0)
     jpgs = None
     for i in range(4):
         await tick(job)
-        rc, out = inproc('measure.py', (), d)
+        t0 = time.time(); rc, out = inproc('measure.py', (), d); t('measure', t0)
         ls = out.rstrip('\n').split('\n')
         if ls and ls[-1]: log.write(ls[-1] + '\n'); log.flush()
-        _allpy(d, log, i == 3)
+        t0 = time.time(); _allpy(d, log, i == 3); t('html', t0)
         if i == 3: break
-        await render(d, 'render')
+        t0 = time.time(); await render(d, 'render'); t('render', t0)
     await tick(job)
-    jpgs = await render(d, 'render', pdf=pdf)
+    t0 = time.time(); jpgs = await render(d, 'render', pdf=pdf); t('pdf', t0)
+    log.write('(시간: ' + ' · '.join(f'{k} {v:.1f}s' for k, v in T.items()) + ')\n')
     return jpgs
 
 
@@ -303,7 +306,9 @@ async def ek_step(step, d, args, log, job=None):
         rc = inproc('warp.py', [n], d, out=log)[0]
         if rc or _anchor(d) == 'scan': return rc
         await tick(job); return inproc('dewarp.py', [n], d, out=log)[0]
-    if step == 'dewarp': return inproc('dewarp.py', args, d, out=log)[0]
+    if step == 'dewarp':
+        await _rewarp_marked(d, [int(a) for a in args] or _scan_pages(d), log, job)
+        return inproc('dewarp.py', args, d, out=log)[0]
     if step == 'layout': return await model_step('layout.py', args, d, log)
     if step == 'ocr': return await model_step('ocr.py', args, d, log)
     if step in ('tidy', 'grid', 'qa'): return inproc(step + '.py', args, d, out=log)[0]
@@ -320,6 +325,19 @@ async def ek_step(step, d, args, log, job=None):
     if step == 'fontfit': return await fontfit(d, args, log, job)
     if step == 'auto': return await auto(d, log, args, job)
     raise ValueError(step)
+
+
+async def _rewarp_marked(d, pages, log, job):
+    """the browser keeps the pre-dewarp scans only as empty markers: straighten those pages again first"""
+    redo = [n for n in pages if os.path.exists(d + f'/scan/w{n}_raw.png') and os.path.getsize(d + f'/scan/w{n}_raw.png') == 0]
+    if redo:
+        await _need_pdf_tools(d)
+        inproc('warp.py', redo, d, out=log); await tick(job)
+
+
+def busy():
+    """exams with a job running or waiting (their files must stay loaded)"""
+    return to_js(sorted({j['exam'] for j in (U.JOBS.values() if U else []) if j.get('code') is None}))
 
 
 async def auto(d, log, args, job):

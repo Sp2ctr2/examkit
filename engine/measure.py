@@ -8,17 +8,21 @@ meta = json.load(open(W + '/meta.json'))
 THR = int(os.environ.get('THR', 92))
 _o = {}; _m = {}
 
+def _orig0(n):
+    o = cv2.imread(R + f'w{n}.png', 0)
+    b = (o < THR).astype(np.uint8)
+    # drop long rules (box borders)
+    v = __import__('morph').open_line(b, 45, 0)
+    h = __import__('morph').open_line(b, 90, 1)
+    b = b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(b)
+    small = st[:, 4] < 5; small[0] = False; b[small[lab]] = 0
+    return b
+
 def orig(n):
     if n not in _o:
-        o = cv2.imread(R + f'w{n}.png', 0)
-        b = (o < THR).astype(np.uint8)
-        # drop long rules (box borders)
-        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
-        b = b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
-        nc, lab, st, _ = cv2.connectedComponentsWithStats(b)
-        small = st[:, 4] < 5; small[0] = False; b[small[lab]] = 0
-        _o[n] = __import__('rowdet').apply_masks(b, n)
+        import memo
+        _o[n] = __import__('rowdet').apply_masks(memo.cached(f'measure{THR}', R + f'w{n}.png', lambda: _orig0(n)).copy(), n)
     return _o[n]
 
 def mine(n):
@@ -28,8 +32,8 @@ def mine(n):
         # unstretch to original coords
         m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
         b = (m < 140).astype(np.uint8)
-        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+        v = __import__('morph').open_line(b, 45, 0)
+        h = __import__('morph').open_line(b, 90, 1)
         _m[n] = b & (1 - cv2.dilate(v | h, np.ones((3, 3), np.uint8)))
     return _m[n]
 

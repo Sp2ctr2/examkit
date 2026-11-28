@@ -13,17 +13,20 @@ SIG = 2.5
 _g = np.exp(-0.5 * (np.arange(-10, 11) / SIG) ** 2); _g /= _g.sum()
 def blur(x): return np.convolve(x, _g, 'same')
 O = {}; RW = {}
+def _orig0(n):
+    o = cv2.imread(R + f'w{n}.png', 0); b = (o < 115).astype(np.uint8)
+    v = __import__('morph').open_line(b, 45, 0)
+    h = __import__('morph').open_line(b, 120, 1)
+    return b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
 def orig(n):
     if n not in O:
-        o = cv2.imread(R + f'w{n}.png', 0); b = (o < 115).astype(np.uint8)
-        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (120, 1)))
-        O[n] = __import__('rowdet').apply_masks((b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32), n)
+        import memo
+        O[n] = __import__('rowdet').apply_masks(memo.cached('opt2', R + f'w{n}.png', lambda: _orig0(n)).astype(np.float32), n)
     return O[n]
 def raw(n):
     if n not in RW:
         m = cv2.resize(cv2.imread(W + f'/r{n}.png', 0), (PW, PH)); b = (m < 140).astype(np.uint8)
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (120, 1)))
+        h = __import__('morph').open_line(b, 120, 1)
         RW[n] = (b & (1 - cv2.dilate(h, np.ones((5, 5), np.uint8)))).astype(np.float32)
     return RW[n]
 
@@ -36,6 +39,7 @@ def evaluate(tpl, base, idx, spb, ls, ws, ob, no, lo, hi):
     if (np.diff(pos) < -40).any(): return (-9, 0)
     pos = pos - min(0, pos.min())
     L = int(np.ceil((pos + lens).max()) + 2)
+    if len(ob) < L: return (-9, 0)                          # longer than the scan window: rejected before any work
     p = np.rint(pos).astype(np.intp)                        # == int(round(.)) per glyph (half to even); intp: 32-bit in the browser
     # glyph columns are integer pixel counts -> the sum is exact in any order (== the per-glyph += loop)
     tp = np.bincount(p[sid] + within, weights=vals, minlength=L).astype(np.float32)
@@ -71,6 +75,23 @@ def fit(job):
             sc, s = evaluate(tpl, base, idx, spb, ls, ws, ob, no, lo, hi)
             if sc > best[0]: best = (sc, ls, ws, s)
     return key, best
+
+
+def fit_cached(job):
+    """fit(), remembered by its exact inputs in the browser (one Python for all steps): a rebuild after a
+    few edits only fits the lines that changed.  Natively (a new process per step) = fit()."""
+    ek = sys.modules.get('_ekweb')
+    if ek is None: return fit(job)
+    import hashlib
+    key, slices, base, idx, spb, ob, lo, hi, nsp, lsmin = job
+    h = hashlib.sha1()
+    for a in (*slices, base, idx, spb, ob): h.update(np.ascontiguousarray(a).tobytes()); h.update(b'|')
+    h.update(repr((lo, hi, nsp, lsmin, [len(s) for s in slices])).encode())
+    C = ek.__dict__.setdefault('OPT2', {}); k = h.hexdigest()
+    if k not in C:
+        if len(C) > 20000: C.clear()
+        C[k] = fit(job)[1]
+    return key, C[k]
 
 
 def _workers(njobs):
@@ -117,7 +138,7 @@ def main():
             with ProcessPoolExecutor(nw, mp_context=ctx) as ex: res = dict(ex.map(fit, jobs, chunksize=max(1, len(jobs) // (nw * 6))))
         except (OSError, ImportError, RuntimeError, NotImplementedError) as e:       # no process pool here: plain loop
             print('opt2: parallel fit unavailable (%s) — single process' % e, file=sys.stderr); res = None
-    if res is None: res = dict(map(fit, jobs))
+    if res is None: res = dict(map(fit_cached, jobs))
     wls = {j[0]: max(0, int(meta[j[0]]['x0']) - 30) for j in jobs}
     out = {}
     for key in keys:

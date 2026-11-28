@@ -566,6 +566,8 @@ class H(BaseHTTPRequestHandler):
         name = P[1]; d = exam_dir(name); R = P[2:]
         if not R and m == 'DELETE':                     # moved to <root>/.trash, not destroyed
             if any(j['exam'] == name and j['code'] is None for j in JOBS.values()): raise ValueError('작업이 실행 중입니다')
+            if os.environ.get('EK_TRASH') == '0':          # in the browser: storage is limited, deleted is deleted
+                shutil.rmtree(d); return self.send(200, dict(ok=True))
             os.makedirs(uroot() + '/.trash', exist_ok=True)
             shutil.move(d, uroot() + f'/.trash/{name}-{int(time.time())}'); return self.send(200, dict(ok=True))
         if not R: return self.send(200, exam_info(name))

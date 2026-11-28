@@ -66,8 +66,8 @@ def frame_corners(norm):
     """outermost long ruled lines -> fitted lines -> 4 intersections (None if no frame)"""
     H, W = norm.shape
     b = (norm < 150).astype(np.uint8)
-    v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 60)))
-    h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (60, 1)))
+    v = __import__('morph').open_line(b, 60, 0)
+    h = __import__('morph').open_line(b, 60, 1)
     v = cv2.morphologyEx(v, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 80)))
     h = cv2.morphologyEx(h, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (80, 3)))
     def comps(m, vertical):
@@ -156,8 +156,8 @@ def frame_corners_hough(g, norm):
     if pm is not None: b &= cv2.erode(pm, np.ones((15, 15), np.uint8))
     thick = cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))        # shadows, desk, photos
     thick = cv2.dilate(thick, np.ones((7, 7), np.uint8))
-    hm = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (35, 1))) & ~thick
-    vm = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 35))) & ~thick
+    hm = __import__('morph').open_line(b, 35, 1) & ~thick
+    vm = __import__('morph').open_line(b, 35, 0) & ~thick
     hs, vs = [], []
     for m_, out, horiz in ((hm, hs, True), (vm, vs, False)):
         segs = cv2.HoughLinesP(m_, 1, np.pi / 720, 80, minLineLength=int(0.08 * min(h2, w2)), maxLineGap=25)
@@ -355,8 +355,8 @@ def page(n, path):
     C = manual.get(str(n)); res = None
     if mode == 'frame':
         b = (norm < 150).astype(np.uint8)
-        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 25)))
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (25, 1)))
+        v = __import__('morph').open_line(b, 25, 0)
+        h = __import__('morph').open_line(b, 25, 1)
         C0 = C or frame_corners_hough(g, norm) or frame_corners_robust(g, norm)
         if C0 is not None:
             res = coons([tuple(map(float, c)) for c in C0], h, v, G.SF)

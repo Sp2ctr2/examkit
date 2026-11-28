@@ -3,8 +3,8 @@ import os
 R=os.environ['EXAM']+'/scan/'
 def segs(n, minlen=250):
     o=cv2.imread(R+f'w{n}.png',0); b=(o<120).astype(np.uint8)
-    h=cv2.morphologyEx(b,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(minlen,1)))
-    v=cv2.morphologyEx(b,cv2.MORPH_OPEN,cv2.getStructuringElement(cv2.MORPH_RECT,(1,minlen)))
+    h=__import__('morph').open_line(b, minlen, 1)
+    v=__import__('morph').open_line(b, minlen, 0)
     out=[]
     for m,kind in ((h,'H'),(v,'V')):
         nc,lab,st,_=cv2.connectedComponentsWithStats(m)

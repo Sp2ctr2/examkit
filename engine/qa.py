@@ -143,8 +143,8 @@ try:
     O, M, res = {}, {}, []
     def _norules(b):                                   # box borders / dividers are not text
         b = b.astype(np.uint8)
-        v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 45)))
-        h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+        v = __import__('morph').open_line(b, 45, 0)
+        h = __import__('morph').open_line(b, 90, 1)
         return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
     def _scanpage(n):                                  # O[n] (scan ink) and M[n] (rendered ink) of page n
         o_ = _rdq.apply_masks(_norules(cv2.imread(E + f'/scan/w{n}.png', 0) < 115), n)

@@ -49,8 +49,8 @@ def find(o, frame=None, min_cells=2):
     """grey page -> [dict(x0, x1, ys, xs)] ruled tables (xs = inner column rules)"""
     H, W = o.shape
     bl = (o < 185).astype(np.uint8)
-    h = cv2.morphologyEx(bl, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (60, 1)))
-    v = cv2.morphologyEx(bl, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 26)))
+    h = __import__('morph').open_line(bl, 60, 1)
+    v = __import__('morph').open_line(bl, 26, 0)
     both = cv2.dilate(h | v, np.ones((5, 5), np.uint8))
     nc, lab, st, _ = cv2.connectedComponentsWithStats(both)
     out = []

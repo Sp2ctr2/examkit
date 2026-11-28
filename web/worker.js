@@ -6,6 +6,7 @@
    Messages to the page:     {type:'render', id, req}  (lay out exam.html and draw it: web/local.js)   */
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v0.29.0/full/pyodide.mjs';
 import katex from 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.mjs';
+import { createStore } from './store.js';
 
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
 let py = null, rt = null, base = '', readyResolve, readyReject;
@@ -13,13 +14,9 @@ const ready = new Promise((res, rej) => { readyResolve = res; readyReject = rej;
 const say = (text, pct) => postMessage({ type: 'progress', text, pct });
 self.katex = katex;
 
-/* ---------------------------------------------------------------- persistence (IndexedDB) */
-let syncing = Promise.resolve(), syncTimer = 0;
-const syncfs = (populate) => new Promise((res, rej) => py.FS.syncfs(populate, (e) => (e ? rej(e) : res())));
-self.ekPersist = () => {
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => { syncing = syncing.then(() => syncfs(false)).catch((e) => console.warn('save', e)); }, 600);
-};
+/* ---------------------------------------------------------------- persistence (IndexedDB: web/store.js) */
+let store = null;
+self.ekPersist = () => { if (store) store.persistSoon(); };
 
 /* ---------------------------------------------------------------- page renders */
 let rid = 0; const waiting = new Map();
@@ -82,21 +79,35 @@ async function init(b) {
   say('examkit 엔진 준비 중', 75);
   const zip = await (await fetch(base + 'engine.zip')).arrayBuffer();
   py.unpackArchive(zip, 'zip', { extractDir: '/kit' });
-  py.FS.mkdirTree('/work');
-  py.FS.mount(py.FS.filesystems.IDBFS, {}, '/work');
   say('저장된 시험 불러오는 중', 88);
-  await syncfs(true);
+  store = createStore(py.FS, '/work');
+  await store.load();
   py.runPython("import sys; sys.path.insert(0, '/kit/engine'); import webrt; webrt.init()");
   rt = py.pyimport('webrt');
+  store.setBusy(() => { const b = rt.busy(); if (b && b.toJs) { const a = b.toJs(); b.destroy(); return a; } return Array.from(b || []); });
   say('준비 완료', 100);
   readyResolve();
   postMessage({ type: 'ready' });
 }
 
+const jsonResp = (status, o) => ({ status, headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: new TextEncoder().encode(JSON.stringify(o)).buffer });
 async function api(m, port) {
   let resp;
   try {
     await ready;
+    const path = m.path.split('?')[0];
+    const ex = path.match(/^\/api\/exams\/([^/]+)/);
+    if (ex) await store.ensureExam(decodeURIComponent(ex[1]));      // its photos and scans, from IndexedDB
+    if (path === '/api/backup' && m.method === 'GET') {
+      const blob = await store.backup(); const d = new Date();
+      const fn = `examkit-백업-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.zip`;
+      port.postMessage({ status: 200, headers: { 'Content-Type': 'application/zip', 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(fn) }, body: blob });
+      return;
+    }
+    if (path === '/api/restore' && m.method === 'POST') {
+      resp = jsonResp(200, { ok: true, added: await store.restore(m.body) });
+      port.postMessage(resp, [resp.body]); return;
+    }
     const r = rt.handle(m.method, m.path, py.toPy(m.headers || {}), m.body ? new Uint8Array(m.body) : null);
     const o = r.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
     if (r.destroy) r.destroy();

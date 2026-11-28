@@ -294,7 +294,9 @@ async function dupExam(name) {
   try { const r = await api(`exams/${enc(name)}/duplicate`, J('POST', {})); await loadExams(r.name); toast('복제했습니다'); } catch (err) { fail(err); }
 }
 async function delExam(name, title) {
-  if (!(await ask({ title: '시험 삭제', text: `"${title || name}"을(를) 휴지통(.trash 폴더)으로 옮깁니다.`, ok: '삭제', danger: true }))) return;
+  const txt = window.EKLocal ? `"${title || name}"을(를) 이 기기에서 완전히 지웁니다. 필요하면 먼저 메뉴의 전체 백업을 받으세요.`
+    : `"${title || name}"을(를) 휴지통(.trash 폴더)으로 옮깁니다.`;
+  if (!(await ask({ title: '시험 삭제', text: txt, ok: '삭제', danger: true }))) return;
   try { await api(`exams/${enc(name)}`, { method: 'DELETE' }); if (S.cur === name) S.cur = null; await loadExams(); toast('삭제했습니다'); } catch (err) { fail(err); }
 }
 async function selectExam(name, keep) {

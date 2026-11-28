@@ -16,8 +16,8 @@ G3 = _g(3)
 
 def ink_of(g):
     b = (g < 120).astype(np.uint8)
-    v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 40)))
-    h = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (90, 1)))
+    v = __import__('morph').open_line(b, 40, 0)
+    h = __import__('morph').open_line(b, 90, 1)
     return (b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))).astype(np.float32)
 
 
@@ -78,7 +78,7 @@ def column_field(ink, cx0, cx1, y0, y1, H):
 def dividers(g):
     """column divider x positions: a printed vertical rule near each profile divider, else the default"""
     b = (g < 150).astype(np.uint8)
-    v = cv2.morphologyEx(b, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 120)))
+    v = __import__('morph').open_line(b, 120, 0)
     out = []
     for d in G.DIVX_DEFAULT:
         a, c = max(0, int(d) - 90), min(g.shape[1], int(d) + 91)
