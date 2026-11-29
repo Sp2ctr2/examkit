@@ -775,6 +775,21 @@ def r_rlimit(doc, rep): _flag_snap(doc, rep, 'r', 5, '오른쪽 한계')
 
 
 # ------------------------------------------------------------------ build-time rules (see align.py): listed for the report / UI
+@rule('T99', '칸 구분 정리')
+def r_cells_tidy(doc, rep):
+    """' ¦ ' cell separators kept intact by the other rules: spaced, no empty or mark-only last cell"""
+    for ln in doc.body():
+        tb = re.search(r'\btab=([\d.]+)', ln.flags)
+        if '¦' not in ln.text and not tb: continue
+        t = re.sub(r'\s*¦\s*', ' ¦ ', ln.text)
+        t = re.sub(r'(?:\s¦\s*[^\w\s«»]{0,2}\s*)+(»?)$', r'\1', t)   # a separator left at the end (stray mark)
+        set_text(rep, ln, t)
+        if tb and '¦' not in t and ln.draft and 'cell=1' in ln.flags and '/' not in ln.flags:   # one table cell left: to the rule
+            keep = [f for f in ln.flags[1:-1].split(',') if f and f != 'n' and not f.startswith('tab=') and f != 'cell=1']
+            nf = '{' + ','.join(keep + [f'r={float(tb.group(1)) - 20:g}']) + '}'
+            rep.fix(ln, ln.flags, nf, '한 칸만 남은 줄: 칸 끝까지'); ln.flags = nf
+
+
 BUILD_RULES = [
     ('B01', '같은 단 줄 왼쪽 끝 맞춤'), ('B02', '양쪽 맞춤 줄 오른쪽 끝 맞춤'), ('B03', '한 문항 선지 자간·어간 통일'),
     ('B04', '한 문항 선지 시작 위치 통일'), ('B05', '같은 블록 줄 자간 통일'),
