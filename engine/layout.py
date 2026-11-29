@@ -426,6 +426,19 @@ def isolated_dot(o, x, y):
 LABEL_OK = re.compile(r'[.,?!:;]|\(?[A-Ea-e가-하ㄱ-ㅎ①-⑩㉠-㉭ⓐ-ⓩ]\)\.?|\(?[A-E]\)|[\[(]\d{1,2}점[\])]\.?')   # punctuation, (A), (2점)
 
 
+def trace_rule(o, x, y, xmax, step=4):
+    """follow a thin rule to the right from (x, y), allowing it to drift a pixel or two per step -> its end
+    (x, y); stops at a gap or at anything glyph-tall (a letter, a dot above)"""
+    cy = int(y); x = int(x); H_, W_ = o.shape[:2]
+    while x + step < min(xmax, W_) and 6 < cy < H_ - 6:
+        win = o[cy - 4:cy + 5, x:x + step] < 130
+        rr = np.where(win.any(1))[0]
+        if not len(rr) or rr[-1] - rr[0] > 5: break              # nothing there (end) or taller than a rule (a glyph)
+        if (o[cy - 14:cy - 5, x:x + step] < 130).any(): break     # ink just above: a letter or the full stop
+        cy = cy - 4 + int(round(rr.mean())); x += step
+    return x, cy
+
+
 def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
     """long rules inside text lines that are not box/table edges or text underlines -> answer blanks:
     dict(x0, x1, y, label=(x0, y0, x1, y1) of the text set above the rule or None, dot=(x, y) or None)"""
@@ -462,19 +475,24 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                 ys, xs = np.where(above)
                 lab = (x0 + 3 + int(xs.min()), y - 30 + int(ys.min()), x0 + 3 + int(xs.max()) + 1, y - 30 + int(ys.max()) + 1)
                 if (lab[2] - lab[0]) > 0.6 * (x1 - x0): continue
+            yb = y                                      # the blank's own line
+            bx = x1 - 6                                 # where what follows the rule is looked for
+            if x1 == L['x1']:                           # a rule that drifts (photo curl) goes on past where it was cut: follow it
+                xt, yt = trace_rule(o, x1, y, min(c + 20, x1 + 200))
+                if xt > x1 + 8: x1, y, bx = xt, yt, xt + 1          # it went on: its traced end is exact
             # a full stop right after the rule (on the rule's line)
             # what follows the rule on its line: a full stop, or a short word / label ending the line
             dot = tail = None
             xe = min(c + 20, x1 + 260)
-            band = o[y - 30:y + 2, x1 - 6:xe] < 130
+            band = o[y - 30:y + 2, bx:xe] < 130
             sg = segs_1d(band.any(0), 18, 0)
             if sg and sg[0][0] <= 36:
                 s0, s1 = sg[0]
                 ys = np.where(band[:, s0:s1 + 1].any(1))[0]
                 if s1 - s0 < 10 and ys[0] >= 14:
-                    if isolated_dot(o, x1 - 6 + int(s0), y - 30 + int(ys.mean())): dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
-                elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
-                    tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
+                    if isolated_dot(o, bx + int(s0), y - 30 + int(ys.mean())): dot = (bx + int(s0), y - 30 + int(ys.mean()))
+                elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and bx + s1 > xe - 300:
+                    tail = (bx + int(s0), y - 30 + int(ys[0]), bx + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
             if dot is None:                             # a full stop printed just above the rule's end
                 rr = np.where((o[y - 8:y + 9, x1 - 60:x1 - 25] < 130).mean(1) > 0.5)[0]
                 top = y - 8 + int(rr[0]) if len(rr) else y - 1
@@ -484,7 +502,7 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                     if xs_.max() - xs_.min() < 10:
                         cx_, cy_ = x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())
                         if isolated_dot(o, cx_, cy_): dot = (cx_, cy_); tail = None
-            out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
+            out.append(dict(x0=int(x0), x1=int(x1), y=int(yb), label=lab, dot=dot, tail=tail))
     return out
 
 
