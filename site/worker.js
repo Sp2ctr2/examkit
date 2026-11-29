@@ -75,6 +75,8 @@ self.ekInfer = (arrays, widths, chans) => new Promise((ok, no) => {
   postMessage({ type: 'infer', id, items }, items.map((it) => it.x));
 });
 
+self.ekMem = () => (py ? py._module.HEAP8.byteLength : 0);   // the engine's memory (bytes; diagnostics)
+
 self.ekEnsure = async (pkg) => { say('PDF 도구 준비 중', null); await laterReady(); await py.loadPackage(pkg); };
 
 /* ---------------------------------------------------------------- start */
