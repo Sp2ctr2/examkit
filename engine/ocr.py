@@ -282,6 +282,7 @@ def _pp_line(b, ppocr):
     if rr: ch = place_rings(ch, rg, rr)
     elif CIRCLED: ch = circled_marks(b, ch)
     ch = arrows(b, ch)
+    ch = corner_brackets(b, ch)
     if PUNCT: ch = punct_marks(b, ch)
     vis = [q for q in ch if q[1].strip()]
     if len(vis) >= 4:
@@ -436,6 +437,39 @@ def lm_fix(text, xs, alt):
             t[i] = best[0]; n += 1; LMCH[-1].append((i, c))
             if n >= 2: break
     return ''.join(t)
+
+
+def corner_brackets(b, ch):
+    """「 」 (title marks) read as [ ]: the recogniser has no corner brackets; a bracket with a bar at only
+    one end is a corner bracket (「: bar at the top, stroke on the left; 」: bar at the bottom)"""
+    if not any(q[1] in '[]' for q in ch): return ch
+    ink = (b < 150).astype(np.uint8)
+    rows = ink.sum(1)
+    if rows.max() < 3: return ch
+    on = np.where(rows >= 0.15 * rows.max())[0]; em = on[-1] - on[0] + 1
+    nc, lab, st, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    out = []
+    for q in ch:
+        if q[1] not in '[]': out.append(q); continue
+        x = int(round(q[0])); a, z = max(0, x - int(0.2 * em)), x + int(0.2 * em) + 1
+        ids = [i for i in range(1, nc) if st[i, 0] < z and st[i, 0] + st[i, 2] > a and st[i, 3] >= 0.45 * em and st[i, 2] <= 0.4 * em]
+        if not ids: out.append(q); continue
+        i = max(ids, key=lambda i: st[i, 3]); x0, y0, w, h = st[i, :4]
+        m = lab[y0:y0 + h, x0:x0 + w] == i; k = max(2, h // 6)
+        tb, bb = m[:k].any(0).mean() >= 0.6, m[-k:].any(0).mean() >= 0.6
+        c = '「' if tb and not bb and q[1] == '[' else '」' if bb and not tb and q[1] == ']' else q[1]
+        out.append((q[0], c, q[2]))
+    op = None; fixed = []                                   # a closer follows its opener: 「..」, [..]
+    for q in out:
+        c = q[1]
+        if c in '[「': op = c
+        elif c in ']」': c = '」' if op == '「' else ']'; op = None
+        fixed.append((q[0], c, q[2]))
+    out = fixed
+    t = ''.join(q[1] for q in out)
+    if re.search(r'[「\[]\s*\d\s*점\s*[」\]]', t):                  # [3점] keeps its square brackets
+        out = [(q[0], {'「': '[', '」': ']'}.get(q[1], q[1]), q[2]) for q in out]
+    return out
 
 
 def arrows(b, ch):
@@ -882,6 +916,8 @@ def circled_marks(band, ch):
 
 
 PUNCT = os.environ.get('OCR_PUNCT', '1') == '1'
+PUNCT_LO = float(os.environ.get('OCR_PUNCT_LO', 0.3))     # a dot's bottom at most this far above the line's bottom (x height)
+PUNCT_DARK = float(os.environ.get('OCR_PUNCT_DARK', 55))   # .. and at most this much lighter than the letters
 STRETCH = float(os.environ.get('OCR_STRETCH', 1.4))       # Latin-dominant lines read this much wider
 PMARK = set('.,…·:;!?。、')
 
@@ -916,8 +952,8 @@ def punct_marks(band, ch):
             if not ((win != i) & (win > 0)).any() and st2[j, 2] <= 0.3 * xh and st2[j, 3] <= 0.3 * xh:
                 mids.append(x + cw / 2)
         if not (a >= max(4, (0.07 * xh) ** 2) and cw <= 0.3 * xh and chh <= 0.45 * xh and cw >= 0.06 * xh): continue
-        if y + chh - 1 < base - 0.18 * xh or y < top + 0.5 * xh or y + chh - 1 > base + 0.3 * xh: continue
-        if mn[i] > dark + 35: continue                                   # lighter than print: pencil
+        if y + chh - 1 < base - PUNCT_LO * xh or y < top + 0.5 * xh or y + chh - 1 > base + 0.3 * xh: continue
+        if mn[i] > dark + PUNCT_DARK: continue                                   # lighter than print: pencil
         j = lab2[y + chh // 2, x + cw // 2] or lab2[lab == i][0]
         if st2[j, 2] > 0.35 * xh or st2[j, 3] > 0.5 * xh: continue        # a broken-off piece of a letter stroke
         x0, x1 = max(0, x - 1), min(w, x + cw + 1)

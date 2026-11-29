@@ -365,6 +365,8 @@ async def ek_step(step, d, args, log, job=None):
     if step in ('tidy', 'grid', 'qa'): return inproc(step + '.py', args, d, out=log)[0]
     if step == 'quick':
         _allpy(d, log, True); await render(d, 'render'); return 0
+    if step == 'build' and _unread(d):          # pages still unread (a stopped 자동 처리): read them first, then build
+        log.write(f'읽지 않은 쪽 {", ".join(map(str, _unread(d)))} → 이어서 자동 처리\n'); return await auto(d, log, args, job)
     if step == 'build': return await do_build(d, log, args, job)
     if step == 'check':
         pages = [int(a) for a in args] or _scan_pages(d)
@@ -391,6 +393,28 @@ def busy():
     return to_js(sorted({j['exam'] for j in (U.JOBS.values() if U else []) if j.get('code') is None}))
 
 
+def _unread(d):
+    """pages whose text has not been read yet («row» placeholders left)"""
+    return [k for k in _scan_pages(d) if os.path.exists(d + f'/c/p{k}.txt') and '«row' in open(d + f'/c/p{k}.txt', encoding='utf-8').read()]
+
+
+async def read_page(d, n, log, tries=2):
+    """OCR of page n; a failed model run (a phone out of memory: the page starts fresh model runners) is
+    tried again; still failing -> logged, the page stays unread (auto reads it again / reports it)"""
+    p = d + f'/c/p{n}.txt'
+    if not (os.path.exists(p) and '«row' in open(p, encoding='utf-8').read()): return True
+    for t in range(tries):
+        try:
+            await model_step('ocr.py', [n], d, log, only=[p])
+            if '«row' not in open(p, encoding='utf-8').read():
+                log.write(f'글자 인식 완료: {n}쪽\n'); log.flush(); return True
+        except Cancelled: raise
+        except Exception as e:
+            log.write(f'({n}쪽 글자 인식 오류: {str(e).splitlines()[-1][:120] if str(e) else type(e).__name__} → 다시)\n'); log.flush()
+        await asyncio.sleep(1.5)
+    return False
+
+
 async def pipelined(d, log, job):
     """a new exam, page by page and overlapped: page n is straightened, dewarped and laid out, then its
     text is read by the model workers while the next page is straightened here (total ~ the slower of the
@@ -404,11 +428,10 @@ async def pipelined(d, log, job):
     par = max(1, int(os.environ.get('EK_OCR_PAGES') or 2))
     done = asyncio.ensure_future(asyncio.sleep(0)); chains = [done] * par; T = dict(warp=0.0, dewarp=0.0, layout=0.0)
     async def read(n, prev):
-        await prev
-        p = d + f'/c/p{n}.txt'
-        if os.path.exists(p) and '«row' in open(p, encoding='utf-8').read():
-            await model_step('ocr.py', [n], d, log, only=[p])
-            log.write(f'글자 인식 완료: {n}쪽\n'); log.flush()
+        try: await prev
+        except Cancelled: raise
+        except Exception: pass                                   # an earlier page failed: this one still goes on
+        await read_page(d, n, log)
         await tick(job)
     failed = []
     for n in range(1, total + 1):
@@ -470,10 +493,13 @@ async def auto(d, log, args, job):
     if lay:
         if await model_step('layout.py', lay, d, log): return 1
         await tick(job)
-    # text page by page: each page can be reviewed as soon as its draft is there (the next ones go on)
-    for n in [k for k in _scan_pages(d) if os.path.exists(d + f'/c/p{k}.txt') and '«row' in open(d + f'/c/p{k}.txt', encoding='utf-8').read()]:
-        await model_step('ocr.py', [n], d, log, only=[d + f'/c/p{n}.txt'])
-        log.write(f'글자 인식 완료: {n}쪽\n'); log.flush(); await tick(job)
+    # text page by page: each page can be reviewed as soon as its draft is there (the next ones go on);
+    # pages a failed read left behind are read again here
+    for n in _unread(d):
+        await read_page(d, n, log); await tick(job)
+    left = _unread(d)
+    if left:
+        log.write(f'글자 인식 실패: {", ".join(map(str, left))}쪽 → 자동 처리를 다시 누르면 이어서 읽습니다\n'); return 1
     rc, out = inproc('tidy.py', (), d)
     ls = out.rstrip('\n').split('\n'); log.write((ls[-1] if ls else '') + '\n')
     left = _placeholders(d)

@@ -37,7 +37,7 @@
     };
   }
 
-  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=1259b67c76", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=b2cb5ecbd1"};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=f6ed23d638", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=247e7a57e3"};   // file -> file?v=<content hash> (engine/webbuild.py)
   const A = (f) => here + (ASSETS[f] || f);
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   const cores = navigator.hardwareConcurrency || 4;
@@ -247,6 +247,7 @@
      reads text starts (they load the model meanwhile) and stop after a while without work.             */
   // phones: one runner — the engine itself may already hold several hundred MB (iPhone: out of memory with 2)
   const OCR_N = Math.max(1, Math.min(mobile ? 1 : lowMem ? 2 : 6, cores - 1));
+  const RECYCLE = 250;                                         // phones: lines a runner reads before a fresh one takes over
   // the model, compressed where the runners can unpack it (8 instead of 13 MB to download)
   const MODEL = typeof DecompressionStream !== 'undefined' && ASSETS['model/rec.onnx.gz'] ? A('model/rec.onnx.gz') : A('model/rec.onnx');
   let pool = null, poolTimer = 0, poolReady = null; const queue = [];
@@ -264,14 +265,15 @@
         w.up(m.error || null); return;
       }
       const j = w.job; w.job = null;
-      if (j && m.error && (w.ep === 'webgpu' || (/memory|backend|abort/i.test(m.error) && pool && pool.some((x) => x !== w && !x.dead)))) {
-        retire(w); queue.unshift(j);                            // GPU unusable / out of memory: the line goes on
+      if (j && m.error && (w.ep === 'webgpu' || ((j.tries = (j.tries || 0) + 1) <= 3))) {
+        retire(w); queue.unshift(j);              // GPU unusable / out of memory: a fresh runner reads the line again
       } else if (j) (m.error ? j.no(new Error(m.error)) : j.ok(m.out[0]));
+      if (!m.error && mobile && (w.lines = (w.lines || 0) + 1) >= RECYCLE && !w.dead) retire(w);   // phones: a fresh runner now and then (its memory only grows)
       pump();
     };
-    w.onerror = (e) => {                       // a runner that stopped: its line goes to another one
+    w.onerror = (e) => {                       // a runner that stopped: its line goes to another (a fresh) one
       const j = w.job; w.job = null; retire(w); w.up(e.message || 'OCR');
-      if (j) { if (pool && pool.some((x) => !x.dead)) queue.unshift(j); else j.no(new Error('OCR 모델을 실행하지 못했습니다' + (e.message ? ': ' + e.message : ''))); }
+      if (j) { if ((j.tries = (j.tries || 0) + 1) <= 3) queue.unshift(j); else j.no(new Error('OCR 모델을 실행하지 못했습니다' + (e.message ? ': ' + e.message : ''))); }
       pump();
     };
     w.postMessage({ type: 'init', model: MODEL, ep, test: ep === 'webgpu' ? A('model/gputest.json') : null });
@@ -283,7 +285,10 @@
     w.dead = true; w.terminate();
     if (w.job) { queue.unshift(w.job); w.job = null; }          // its line goes to another runner
     if (w.ep === 'webgpu') GPU = false;
-    if (pool && !pool.some((x) => !x.dead)) pool.push(runner('wasm'));
+    if (pool) {                                                // dead ones out; none left: a fresh CPU runner
+      const live = pool.filter((x) => !x.dead); pool.length = 0; pool.push(...live);
+      if (!live.length) pool.push(runner('wasm'));
+    }
   }
   function ocrPool() {
     clearTimeout(poolTimer);
@@ -306,7 +311,7 @@
       clearTimeout(poolTimer);
       poolTimer = setTimeout(() => { if (pool && !queue.length && pool.every((w) => !w.job)) { pool.forEach((w) => w.terminate()); pool = null; } }, mobile ? 20000 : 90000);
     }
-    if (P.every((w) => w.dead)) { pool = null; while (queue.length) queue.shift().no(new Error('OCR 모델을 실행하지 못했습니다')); }
+    if (!P.length || P.every((w) => w.dead)) { pool = null; while (queue.length) queue.shift().no(new Error('OCR 모델을 실행하지 못했습니다')); }
   }
   // lines [{x: ArrayBuffer float32 [1,c,48,w], w, c}] -> per line the reduced model output, in order
   function infer(items) {

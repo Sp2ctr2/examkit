@@ -1377,7 +1377,7 @@ dialog.wide[open]{display:flex}
 </div>
 <div class="toast" id="toast" role="status"><span id="toastText"></span><button class="toast-a" id="toastAct" hidden></button></div>
 
-<script src="local.js?v=8afecf62dc"></script>
+<script src="local.js?v=4631335960"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js" crossorigin="anonymous"></script>
 <script>
@@ -1865,7 +1865,7 @@ async function poll(id, since) {
   }
   else if (j.code === 2) toast(fix ? '확인 필요' : '검수 필요', fix ? { action: { label: '원본', fn: () => goTab('src') } } : { action: { label: '검수', fn: () => goTab('qa') } });
   else if (j.code === 3) toast('펴기 실패 쪽 있음', { bad: true, action: { label: '원본', fn: () => goTab('src') } });
-  else if (j.code !== null) toast(`${t} 실패`, { bad: true, action: { label: '기록', fn: () => setLog(true) } });
+  else if (j.code !== null) toast(`${t} 실패`, { bad: true, action: j.step === 'auto' || j.step === 'build' ? { label: '이어서', fn: () => runStep('auto') } : { label: '기록', fn: () => setLog(true) } });
   S.bust = Date.now();
   await loadExams(S.cur);
   if (wait) wait(j.code);
