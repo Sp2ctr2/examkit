@@ -236,7 +236,7 @@ def pp_lines(bands):
             import hashlib, _ekweb
             L_ = _ekweb.__dict__.setdefault('OCRLINE', {})
             g_ = np.ascontiguousarray(b0)
-            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, BOLD, LM, LM_W, LM_TOP, LM_MIN, LM_QUOTE, LM_MARGIN)).encode()).hexdigest()
+            lk = hashlib.sha1(g_.tobytes() + repr((g_.shape, g_.dtype.str, STRETCH, CIRCLED, PUNCT, RESPACE, RULES, RINGS, UNDER, BOLD, REREAD, LM, LM_W, LM_TOP, LM_MIN, LM_QUOTE, LM_MARGIN)).encode()).hexdigest()
             if lk in L_: res.append(L_[lk][0]); CONF.append(L_[lk][1]); MARKS.append(L_[lk][2]); WEIGHTS.append(L_[lk][3]); LMCH.append(L_[lk][4]); continue
             m0 = ppocr.misses()
         nw, nl = len(WEIGHTS), len(LMCH); text, conf, marks = _pp_line(b0, ppocr)
@@ -279,6 +279,9 @@ def _pp_line(b, ppocr):
         if ppocr.misses() > m0: return '', 0.0, ''
         if t2.strip(): text, conf, ch = t2, c2, [(x / STRETCH, c_, p_) for x, c_, p_ in ch2]
     ch = [(x - 10, c, p) for x, c, p in ch]
+    if REREAD and han > lat:
+        ch = reread(b, ch, alt, ppocr)
+        if ppocr.misses() > m0: return '', 0.0, ''
     if rr: ch = place_rings(ch, rg, rr)
     elif CIRCLED: ch = circled_marks(b, ch)
     ch = arrows(b, ch)
@@ -414,6 +417,40 @@ def keep_own_words(texts, changes):
         for i, c in ch:
             if any(cnt[p] >= 2 for p in (o[i - 1:i + 1] if i else '', o[i:i + 2]) if len(p) == 2): t[i] = c
         out.append(''.join(t))
+    return out
+
+
+REREAD = os.environ.get('OCR_REREAD', '1') == '1'
+REREAD_TOP = float(os.environ.get('OCR_REREAD_TOP', 0.9))
+RR_PAD = int(os.environ.get('OCR_RR_PAD', 2))
+
+
+def reread(b, ch, alt, ppocr):
+    """Hangul syllables read with doubt (best below REREAD_TOP, another syllable offered): each cut out on
+    its own and read again (all of a line's in one model call, side by side); the syllable both readings
+    find likeliest wins (ㅓ/ㅕ, ㅏ/ㅣ, 놈/높: one stroke more or less)"""
+    xs = [q[0] for q in ch if q[1].strip()]
+    if len(xs) < 3: return ch
+    gap = float(np.median(np.diff(xs)))
+    doubt = [k for k, q in enumerate(ch) if '가' <= q[1] <= '힣' and (a := alt.get(q[0])) and a[0][1] < REREAD_TOP
+             and sum('가' <= h <= '힣' and p_ >= 0.05 for h, p_ in a) >= 2]
+    if not doubt: return ch
+    rows = (b < 140).sum(1); on = np.where(rows >= 0.1 * rows.max())[0]
+    y0, y1 = max(0, on[0] - RR_PAD), min(b.shape[0], on[-1] + 1 + RR_PAD)        # the letters' rows: more pixels per stroke
+    bb = b[y0:y1]; h = bb.shape[0]; tiles, spans, x = [], [], 0
+    for k in doubt:
+        cx = ch[k][0]; a, z = int(max(0, cx - 0.55 * gap)), int(min(b.shape[1], cx + 0.55 * gap))
+        t = np.full((h, (z - a) + int(gap)), 255, np.uint8); t[:, int(gap) // 2:int(gap) // 2 + z - a] = bb[:, a:z]
+        tiles.append(t); spans.append((x + int(gap) // 2, x + int(gap) // 2 + z - a)); x += t.shape[1]
+    got = ppocr.glyphs(np.hstack(tiles), spans)
+    out = list(ch)
+    for k, g in zip(doubt, got):
+        a = dict(alt[ch[k][0]]); gd = dict(g)
+        if not gd: continue
+        best = max((c for c in a if '가' <= c <= '힣'), key=lambda c: np.log(a[c]) + np.log(gd.get(c, 0.01)))
+        if best != ch[k][1]:
+            out[k] = (ch[k][0], best, ch[k][2])
+            alt[ch[k][0]] = sorted(a.items(), key=lambda q: -(q[1] if q[0] != best else 1.0))
     return out
 
 

@@ -40,13 +40,20 @@ def load(n):
 
 
 # ------------------------------------------------------------------ ruled lines
-def hsegs(h, x0=0, x1=None, maxgap=380):
+def hsegs(h, x0=0, x1=None, maxgap=380, strict=False):
     """horizontal rules (clipped to x0..x1), collinear pieces joined across gaps < maxgap -> [dict(y, x0, x1, gaps)]"""
     x1 = h.shape[1] if x1 is None else x1
     hh = np.zeros_like(h); hh[:, max(0, x0):x1] = h[:, max(0, x0):x1]
     nc, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(hh, np.ones((3, 9), np.uint8)))
     segs = sorted((int(st[i][1] + st[i][3] // 2), int(st[i][0]), int(st[i][0] + st[i][2]), int(st[i][3])) for i in range(1, nc) if st[i][2] > 90)
     lines = []
+
+    def doubled(L, right):
+        """another rule runs alongside L's end, 6..20 px above or below (a blank over a curled box rule)"""
+        ye, xe = (L['yr'], L['x1']) if right else (L['yl'], L['x0'])
+        for y2, a2, c2, _ in segs:
+            if 6 <= abs(y2 - ye) <= 20 and min(c2, xe + (0 if right else 150)) - max(a2, xe - (150 if right else 0)) >= 60: return True
+        return False
     for y, a, c, th in sorted(segs, key=lambda q: q[1]):            # left to right: a piece continues a line
         best = None                                                 # whose near end is at its height
         for L in lines:
@@ -59,6 +66,7 @@ def hsegs(h, x0=0, x1=None, maxgap=380):
                 if dy > 6: continue
             long_ = c - a >= 150 and L['x1'] - L['x0'] >= 150           # two long halves of one rule (a title gap between)
             if g >= maxgap or dy > (9 if g < 60 else 10 if long_ else 6): continue
+            if strict and g >= 60 and doubled(L, a > L['x1']): continue           # two rules side by side there: which goes on is unclear
             if best is None or (dy, g) < best[0]: best = ((dy, g), L)
         if best is None:
             lines.append(dict(y=y, x0=a, x1=c, gaps=[], th=th, yl=y, yr=y, n=c - a)); continue
@@ -131,12 +139,17 @@ def col_rects(H, V, x0, x1, ytop, ybot, o=None):
     H = [T for T in H if FRAME[1] - 5 <= T['y'] <= FRAME[3] + 5]
     # a side joined across a small break may run on into the next box: cut it at box corners (a wide rule
     # ending at the side)
+    def underlined(T):
+        """text sits right on the rule (an underline under a line of text, not a box's corner rule)"""
+        if o is None: return False
+        return (o[int(T['y']) - 8:int(T['y']) - 2, int(T['x0']) + 20:int(T['x1']) - 20] < 130).any(0).mean() > 0.3
     cut = []
     for S in Vc:
         xs = [S2['x'] for S2 in Vc]
         ys = sorted(T['y'] for T in H if T['x1'] - T['x0'] >= 0.45 * W and S['y0'] + 30 < T['y'] < S['y1'] - 30
                     and (abs(T['x0'] - S['x']) < 22 or abs(T['x1'] - S['x']) < 22)
-                    and any(abs(T['x0'] - x) < 22 for x in xs) and any(abs(T['x1'] - x) < 22 for x in xs))
+                    and any(abs(T['x0'] - x) < 22 for x in xs) and any(abs(T['x1'] - x) < 22 for x in xs)
+                    and not underlined(T))
         a_ = S['y0']
         for y in ys + [S['y1']]:
             if y - a_ >= 60: cut.append(dict(x=S['x'], y0=a_, y1=y))
@@ -400,6 +413,16 @@ def row_dark(o, I, r):
 
 
 # ------------------------------------------------------------------ answer blanks
+def isolated_dot(o, x, y):
+    """the ink at (x, y) is a full stop: a compact blob with clear paper around it (not a piece of a stroke)"""
+    m = (o[y - 9:y + 9, x - 6:x + 14] < 150).astype(np.uint8)
+    if not m.any(): return False
+    nc, lab, st, cen = cv2.connectedComponentsWithStats(m)
+    i = 1 + int(np.argmin([(cx - 6 - 3) ** 2 + (cy - 9) ** 2 for cx, cy in cen[1:]]))    # the blob found at (x, y)
+    bx, by, bw, bh, a = st[i]
+    return bw <= 10 and bh <= 10 and bx > 0 and by > 0 and bx + bw < m.shape[1] and by + bh < m.shape[0]
+
+
 LABEL_OK = re.compile(r'[.,?!:;]|\(?[A-Ea-e가-하ㄱ-ㅎ①-⑩㉠-㉭ⓐ-ⓩ]\)\.?|\(?[A-E]\)|[\[(]\d{1,2}점[\])]\.?')   # punctuation, (A), (2점)
 
 
@@ -410,7 +433,9 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
     for L in H:
         if L['y'] < ytop or L['y'] > FRAME[3] - 10: continue
         if any(abs(L['y'] - b['y0']) < 12 or abs(L['y'] - b['y1']) < 12 for b in boxes
-               if min(L['x1'], b['x1']) - max(L['x0'], b['x0']) > 0.6 * (L['x1'] - L['x0'])): continue      # a box edge
+               if min(L['x1'], b['x1']) - max(L['x0'], b['x0']) > 0.6 * (L['x1'] - L['x0'])
+               and (L['x1'] - L['x0'] > 0.6 * (b['x1'] - b['x0']) or abs(L['y'] - (b['y0'] if abs(L['y'] - b['y0']) < 12 else b['y1'])) < 5)):
+            continue                                                    # a box edge (not a shorter blank just inside it)
         if any(min(L['x1'], e[2]) - max(L['x0'], e[0]) > 0 and e[1] - 10 <= L['y'] <= e[3] + 10 for e in exclude): continue   # in a picture / table
         for (a, c) in cols:
             if L['x0'] >= a - 20 and L['x1'] <= c + 20: break
@@ -447,7 +472,7 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                 s0, s1 = sg[0]
                 ys = np.where(band[:, s0:s1 + 1].any(1))[0]
                 if s1 - s0 < 10 and ys[0] >= 14:
-                    dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
+                    if isolated_dot(o, x1 - 6 + int(s0), y - 30 + int(ys.mean())): dot = (x1 - 6 + int(s0), y - 30 + int(ys.mean()))
                 elif s1 - s0 < 170 and (len(sg) == 1 or sg[1][0] - s1 > 40) and x1 - 6 + s1 > xe - 300:
                     tail = (x1 - 6 + int(s0), y - 30 + int(ys[0]), x1 - 6 + int(s1) + 1, y - 30 + int(ys[-1]) + 1)
             if dot is None:                             # a full stop printed just above the rule's end
@@ -456,7 +481,9 @@ def find_blanks(o, H, cols, boxes, ytop, exclude, V=()):
                 e = o[top - 12:top - 1, x1 - 22:x1 + 8] < 130; f = o[top - 12:top - 2, x1 - 70:x1 - 24] < 130
                 if 3 <= e.sum() <= 40 and not f.any():
                     ys_, xs_ = np.where(e)
-                    if xs_.max() - xs_.min() < 10: dot = (x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())); tail = None
+                    if xs_.max() - xs_.min() < 10:
+                        cx_, cy_ = x1 - 22 + int(xs_.min()), top - 12 + int(ys_.mean())
+                        if isolated_dot(o, cx_, cy_): dot = (cx_, cy_); tail = None
             out.append(dict(x0=int(x0), x1=int(x1), y=int(y), label=lab, dot=dot, tail=tail))
     return out
 
@@ -580,7 +607,7 @@ def analyse(n):
     ytop = (hdr[1] + 8) if hdr else FRAME[1] + 10
     page = dict(n=n, divx=divx, divider_top=int(dtop), cols=[], header=hdr, figs=[], blanks=[], tables=[], masks=[], labels=[])
     V = vsegs(v, excl=(FRAME[0], FRAME[2], *divx))
-    colH = [hsegs(h, a - 15, c + 15) for a, c in cols]
+    colH = [hsegs(h, a - 15, c + 15, strict=True) for a, c in cols]
     allrects = [col_rects(Hc, V, a, c, ytop, FRAME[3], o) for Hc, (a, c) in zip(colH, cols)]
     # pictures
     import figures
