@@ -37,7 +37,7 @@
     };
   }
 
-  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=cfc3989a5b", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=60df81c387"};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const ASSETS = {"worker.js": "worker.js?v=ce34583d5b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=824eb70389", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=b35cc2cdb1"};   // file -> file?v=<content hash> (engine/webbuild.py)
   const A = (f) => here + (ASSETS[f] || f);
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   const cores = navigator.hardwareConcurrency || 4;
@@ -365,7 +365,11 @@
       worker.onmessage = async (e) => {
         const m = e.data;
         if (m.type === 'progress') { last = m; if (ui) ui.set(m.text, m.pct); }
-        else if (m.type === 'ready') { Object.assign(timing, m.timing); res(); }
+        else if (m.type === 'ready') {
+          Object.assign(timing, m.timing); res();
+          // the engine stopped later (a phone out of memory): a fresh page, which resumes the job where it was
+          worker.onerror = () => { try { sessionStorage.setItem('ek.crash', String(Date.now())); } catch (err) { /* */ } location.reload(); };
+        }
         else if (m.type === 'full') {
           if (m.error) fullFail(new Error(m.error)); else { Object.assign(timing, m.timing); fullDone(); setTimeout(prefetchOcr, 3000); }
         }

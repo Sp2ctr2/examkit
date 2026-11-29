@@ -1377,7 +1377,7 @@ dialog.wide[open]{display:flex}
 </div>
 <div class="toast" id="toast" role="status"><span id="toastText"></span><button class="toast-a" id="toastAct" hidden></button></div>
 
-<script src="local.js?v=aab357d077"></script>
+<script src="local.js?v=a9b0162648"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js" crossorigin="anonymous"></script>
 <script>
@@ -1855,6 +1855,20 @@ async function poll(id, since) {
   renderPipeline();
   applyLog(j.exam, j.step, S.jobLog);
   const t = stepLabel(j.step); const wait = S.waiters[id]; delete S.waiters[id];
+  if (window.EKLocal && (j.step === 'auto' || j.step === 'build') && j.code !== null) {
+    const rk = 'ek.retry.' + j.exam; let tries = 0; try { tries = +(sessionStorage.getItem(rk) || 0); } catch (e) { /* */ }
+    if ([0, 2, 4, -1].includes(j.code)) { try { sessionStorage.removeItem(rk); } catch (e) { /* */ } }
+    else if (tries < 3) {                          // one click: a failure is picked up again where it stopped
+      try { sessionStorage.setItem(rk, String(tries + 1)); } catch (e) { /* */ }
+      toast('이어서 처리 중');
+      if (/out of memory|memoryerror|rangeerror|memory access|unreachable|aborted|fatal/i.test(S.jobLog || '')) {
+        store.set('ek.resume', JSON.stringify({ exam: j.exam, step: 'auto', args: [], t: Date.now() }));
+        setTimeout(() => location.reload(), [1000, 10000, 30000][tries] || 30000);   // memory gone: a fresh page (boot resumes the job)
+      } else setTimeout(() => runStep('auto', [], j.exam), [5000, 20000, 60000][tries] || 60000);
+      if (wait) wait(j.code);
+      return;
+    }
+  }
   const quiet = S.chain && j.code === 0 && j.step !== 'auto';
   const n = noteGet(j.exam); const fix = (n.corners || []).length || n.frame;
   if (quiet) { /* next step of the chain follows */ }

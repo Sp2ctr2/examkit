@@ -205,8 +205,14 @@ async def model_step(script, args, d, log, env=None, only=None):
                 if b is None:
                     if os.path.exists(p): os.remove(p)
                 else: open(p, 'wb').write(b)
-        n = len(_ekweb.PENDING); t0 = time.time()
-        await _read_pending()
+        n = len(_ekweb.PENDING); t0 = time.time(); keep = dict(_ekweb.PENDING)
+        for k in range(4):                     # a failed model run (a phone out of memory): fresh runners, again
+            try: await _read_pending(); break
+            except Exception as e:
+                if k == 3: raise
+                log.write(f'(글자 인식 다시 시도 {k + 1}: {str(e).splitlines()[-1][:80] if str(e) else type(e).__name__})\n'); log.flush()
+                _ekweb.PENDING.clear(); _ekweb.PENDING.update({q: v for q, v in keep.items() if q not in _ekweb.CACHE})
+                await asyncio.sleep(3 * (k + 1))
         log.write(f'(글자 인식: {n}줄, {time.time() - t0:.1f}s)\n'); log.flush()
     log.write(out); log.write(f'({script} {time.time() - T0:.1f}s)\n'); log.flush()
     return rc
@@ -300,6 +306,7 @@ async def fit(d, pdf, log, job=None):
 async def tick(job):
     try: await js.ekPersistNow()           # saved before the next step: a page closed mid-job resumes from here
     except Exception: persist()
+    __import__('gc').collect()                          # phones: memory freed between steps (the heap only grows)
     await asyncio.sleep(0)                              # let the page's requests in between steps
     if job and job.get('cancel'): raise Cancelled()
 
