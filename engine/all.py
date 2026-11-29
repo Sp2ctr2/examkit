@@ -12,7 +12,11 @@ if _rf.style_of(_rf.config(E_)):         # a re-typeset style (config "style"): 
     _rf.build(E_); sys.exit(0)
 from build import *
 MASKS.clear()
-pages = [importlib.import_module(f"p{n}").page() for n in nums]
+def _page(n):
+    h = importlib.import_module(f"p{n}").page()
+    _rdp.forget(n)                       # this page's scan arrays are not needed again (memory)
+    return h
+pages = [_page(n) for n in nums]
 open(E_ + "/exam.html", "w").write(page_html(pages))
 json.dump(META, open(E_ + "/meta.json", "w"))
 json.dump({str(k): v for k, v in MASKS.items()}, open(E_ + "/masks.json", "w"))

@@ -147,11 +147,11 @@ try:
         v = __import__('morph').open_line(b, 45, 0)
         h = __import__('morph').open_line(b, 90, 1)
         return b & (1 - cv2.dilate(v | h, np.ones((5, 5), np.uint8)))
-    def _norules(b): return _norules8(b).astype(np.float32)
+    def _norules(b): return _norules8(b)              # 0/1 uint8 (sums taken as float32)
     def _scanpage(n):                                  # O[n] (scan ink) and M[n] (rendered ink) of page n
         import memo                                    # the scan side is the same in every build (browser: kept)
         sc_ = memo.cached('qa115', E + f'/scan/w{n}.png', lambda: _norules8(memo.imread(E + f'/scan/w{n}.png') < 115))
-        o_ = _rdq.apply_masks(sc_.astype(np.float32), n)
+        o_ = _rdq.apply_masks(sc_.copy(), n)
         m = cv2.resize(cv2.imread(E + f'/m{n}.png', 0), (PW, PH))
         m = cv2.warpAffine(m, np.float32([[1, 0, 0], [0, 1 / K, Y0 - Y0 / K]]), (PW, SH), borderValue=255)
         m_ = _norules(m < 140)
@@ -159,12 +159,14 @@ try:
         O[n], M[n] = o_, m_
     _qk = [k for k, mt in meta.items() if not (mt.get('kind') not in ('j', 'n', 'L') or k not in lines or mt.get('pencil'))]
     _par.prefetch(lambda n: n in O or _scanpage(n), sorted({meta[k]['n'] for k in _qk if 'n' in meta[k]}))    # pages in threads
-    for k in _qk:
+    _lastq = {meta[k]['n']: i for i, k in enumerate(_qk)}
+    for _i, k in enumerate(_qk):
         mt = meta[k]   # {pencil=1} lines are skipped above: reviewed, handwriting over the scan line
         n = mt['n']
         if n not in O: _scanpage(n)
         x0 = int(mt['l']) - 6; x1 = int(mt['r']) + 6; y = mt['y']
-        a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0), _g, 'same')
+        a = np.convolve(O[n][int(y - 15):int(y + 15), x0:x1].sum(0, dtype=np.float32), _g, 'same'); b = np.convolve(M[n][int(y - 15):int(y + 15), x0:x1].sum(0, dtype=np.float32), _g, 'same')
+        if _lastq[n] == _i: O.pop(n, None); M.pop(n, None)          # the page's images go (memory)
         a -= a.mean(); b -= b.mean(); na = np.sqrt((a * a).sum()) + 1e-9; nb = np.sqrt((b * b).sum()) + 1e-9
         best = max(float((a[max(0, s):len(a) + min(0, s)] * b[max(0, -s):len(b) - max(0, s)]).sum()) for s in range(-8, 9))
         res.append((best / (na * nb), k))
@@ -183,7 +185,8 @@ try:
             if n not in WC: WC[n] = cv2.imread(E + f'/scan/wc{n}.png')
             if n not in Mc: Mc[n] = cv2.resize(cv2.imread(E + f'/m{n}.png'), (PW, PH))
         _par.prefetch(_colour, [meta[k]['n'] for _, k in res[:16]])
-        for s, k in res[:16]:
+        _lastc = {meta[k]['n']: i for i, (_, k) in enumerate(res[:16])}
+        for _i, (s, k) in enumerate(res[:16]):
             mt = meta[k]; n = mt['n']; y = mt['y']
             if n not in WC: WC[n] = cv2.imread(E + f'/scan/wc{n}.png')
             o = WC[n][int(y - 20):int(y + 20), int(mt['x0']) - 10:int(mt['x1']) + 15]
@@ -192,6 +195,7 @@ try:
             mm = cv2.resize(Mc[n][int(ys - 22):int(ys + 22), int(mt['x0']) - 10:int(mt['x1']) + 15], (o.shape[1], o.shape[0]))
             lab = np.full((14, o.shape[1], 3), 255, np.uint8); cv2.putText(lab, f'{k} {s:.2f}', (2, 12), 0, .4, (0, 0, 255), 1)
             rows_ += [lab, mm, o]
+            if _lastc[n] == _i: WC.pop(n, None); Mc.pop(n, None)
         Wd = max(r.shape[1] for r in rows_)
         cv2.imwrite(E + '/qa_lines.png', np.vstack([np.pad(r, ((0, 0), (0, Wd - r.shape[1]), (0, 0)), constant_values=255) for r in rows_]))
 except Exception as ex:

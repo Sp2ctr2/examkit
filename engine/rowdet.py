@@ -50,6 +50,9 @@ def ink(n):
             except Exception: t=None          # failed in the background: redo here (raises the real error)
         _c[n]=t if t is not None else _ink(n)
     return _c[n]
+def forget(n):
+    """drop page n's decoded scan and ink map (memory: one page at a time; memo keeps what fits its budget)"""
+    _c.pop(n,None); _gray.pop(n,None); _fut.pop(n,None)
 def prefetch(ns):
     """start reading + analysing the scans of pages ns in background threads (OpenCV runs outside the GIL)"""
     ns=[n for n in ns if n not in _c and n not in _fut and os.path.exists(R+f'w{n}.png')]

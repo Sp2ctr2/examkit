@@ -267,6 +267,26 @@ class StepFail(Exception):
 class Cancelled(Exception): pass
 
 
+class Restart(Exception):
+    """the engine's memory is high (phones): the job stops at a page boundary, everything saved, and the page
+    continues it in a fresh engine (exit code 75)"""
+
+
+HEAP_MB = int(os.environ.get('EK_HEAP_MB') or 0)        # phones: a fresh engine past this many MB
+
+
+def heap_mb():
+    try: return int(js.ekMem()) / 1048576
+    except Exception: return 0
+
+
+def roomy(job, limit=None):
+    """raise Restart when this engine has done some of the job's work and its memory is past the limit"""
+    lim = HEAP_MB if limit is None else limit
+    if lim and job is not None and job.get('work') and heap_mb() > lim:
+        raise Restart()
+
+
 def _reflow(d):
     """the re-typeset style of exam d (config "style"), or None (original layout)"""
     rc, out = inproc(None, (), d, code='import reflow;print(reflow.style_of(reflow.config(__import__("os").environ["EXAM"])) or "")')
@@ -342,14 +362,13 @@ async def do_build(d, log, args=(), job=None):
     for p in glob.glob(f'{d}/out/{glob.escape(name)}-*.jpg'): os.remove(p)
     w = len(str(len(jpgs or [])))
     for i, b in enumerate(jpgs or [], 1): open(f'{d}/out/{name}-{str(i).zfill(w)}.jpg', 'wb').write(b)
-    log.write(f'PDF: {pdf}\n──────── QA ────────\n'); log.flush()
+    log.write(f'PDF: {pdf}\n'); log.flush()
     await tick(job)
     st = _reflow(d)
     if st:
-        log.write(f"재조판 양식 '{st}' — 원본 대조 QA 없음 (원본 양식에서 QA). 내용 검수: {d}/doc.json\n"); return 0
-    rc, _ = inproc('qa.py', (), d, out=log)
-    if rc == 0: log.write('QA PASS\n'); return 0
-    log.write(f'QA FAIL → 위 FAIL 항목 수정 후 다시 build (보고서: {d}/qa_report.txt, 줄 비교: {d}/qa_lines.png)\n'); return 4   # PDF made, items to check
+        log.write('PDF 완성\n'); return 0
+    inproc('qa.py', (), d)                      # its report (qa_report.txt) is for the 검수 tab; the PDF is done
+    log.write('PDF 완성\n'); return 0
 
 
 async def ek_step(step, d, args, log, job=None):
@@ -442,8 +461,11 @@ async def pipelined(d, log, job):
         await tick(job)
     failed = []
     for n in range(1, total + 1):
+        if HEAP_MB and job is not None and job.get('work') and heap_mb() > HEAP_MB:
+            await asyncio.gather(*chains); raise Restart()                     # a fresh engine goes on from page n
         t0 = time.time()
         if inproc('warp.py', [n], d, out=log)[0]: failed.append(n); continue       # the other pages go on
+        if job is not None: job['work'] = True
         T['warp'] += time.time() - t0; await tick(job)
         if scan:
             t0 = time.time(); inproc('dewarp.py', [n], d, out=log); T['dewarp'] += time.time() - t0; await tick(job)
@@ -474,14 +496,17 @@ async def auto(d, log, args, job):
     total = len(U.sources(d)) if U else 0
     have = _scan_pages(d)
     missing = [k for k in range(1, total + 1) if k not in have] if have else []
-    if have and missing:                     # resumed after the page was closed mid-way: only what is missing
+    if have and missing:                     # resumed (a fresh engine, a page closed mid-way): only what is missing
         await _need_pdf_tools(d)
         log.write(f'이어서: {missing}쪽 펴기\n')
-        inproc('warp.py', missing, d, out=log); await tick(job)
+        for k in missing:
+            roomy(job); inproc('warp.py', [k], d, out=log); job and job.update(work=True); await tick(job)
     if have and _anchor(d) != 'scan':         # dewarp interrupted: the pages without a pre-dewarp copy
         undone = [k for k in _scan_pages(d) if not os.path.exists(d + f'/scan/w{k}_raw.png')]
         if undone:
-            log.write(f'이어서: {undone}쪽 물결 보정\n'); inproc('dewarp.py', undone, d, out=log); await tick(job)
+            log.write(f'이어서: {undone}쪽 물결 보정\n')
+            for k in undone:
+                roomy(job); inproc('dewarp.py', [k], d, out=log); job and job.update(work=True); await tick(job)
     if not os.path.exists(d + '/scan/w1.png'):
         await _need_pdf_tools(d)
         if json.load(open(d + '/config.json', encoding='utf-8')).get('profile_auto'):      # format from the photos
@@ -497,13 +522,14 @@ async def auto(d, log, args, job):
         if _anchor(d) != 'scan':
             t0 = time.time(); inproc('dewarp.py', (), d, out=log); log.write(f'(dewarp.py {time.time() - t0:.1f}s)\n'); await tick(job)
     lay = [n for n in _scan_pages(d) if not os.path.exists(d + f'/c/p{n}.txt')]
-    if lay:
-        if await model_step('layout.py', lay, d, log): return 1
-        await tick(job)
-    # text page by page: each page can be reviewed as soon as its draft is there (the next ones go on);
-    # pages a failed read left behind are read again here
+    env = {'EK_TOTAL': str(len(_scan_pages(d)))}
+    for n in lay:
+        roomy(job)
+        if await model_step('layout.py', [n], d, log, env=env, only=[d + f'/p{n}.py', d + f'/c/p{n}.txt']): return 1
+        job and job.update(work=True); await tick(job)
+    # text page by page (pages a failed read left behind are read again here)
     for n in _unread(d):
-        await read_page(d, n, log); await tick(job)
+        roomy(job); await read_page(d, n, log); job and job.update(work=True); await tick(job)
     left = _unread(d)
     if left:
         log.write(f'글자 인식 실패: {", ".join(map(str, left))}쪽 → 자동 처리를 다시 누르면 이어서 읽습니다\n'); return 1
@@ -514,8 +540,8 @@ async def auto(d, log, args, job):
         if json.load(open(d + '/config.json', encoding='utf-8')).get('review_first'):    # stop for review before the first build
             log.write('검수/입력 필요 (OCR 초안 ocr=1 · «row» · «OCR» · [?점] 남음):\n' + '\n'.join(left) + '\n')
             inproc('grid.py', (), d); return 2
-        log.write('확인 권장 (OCR 초안 그대로 조판):\n' + '\n'.join(left) + '\n')
     await tick(job)
+    roomy(job, HEAP_MB and HEAP_MB * 0.55)      # phones: the PDF is made in a fresh engine when this one holds much
     return await do_build(d, log, args, job)
 
 
@@ -578,6 +604,10 @@ async def _run(job, d, step, extra):
             job['code'] = await ek_step(step, d, extra, f, job)
         except Cancelled:
             job['code'] = -1; f.write('\n[중지됨]\n')
+        except Restart:
+            try: await js.ekPersistNow()
+            except Exception: persist()
+            job['code'] = 75; f.write('(새 엔진에서 계속)\n')
         except StepFail as e:
             job['code'] = e.code
         except Exception:

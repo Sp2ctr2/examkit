@@ -37,7 +37,7 @@
     };
   }
 
-  const ASSETS = {"worker.js": "worker.js?v=02df1aaf5f", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=824eb70389", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=b35cc2cdb1"};   // file -> file?v=<content hash> (engine/webbuild.py)
+  const ASSETS = {"worker.js": "worker.js?v=f66205e03b", "ocrworker.js": "ocrworker.js?v=5e746750e8", "imgworker.js": "imgworker.js?v=b28b18b623", "painter.js": "painter.js?v=c5a8335b4a", "cache.js": "cache.js?v=893cc3bc11", "engine.zip": "engine.zip?v=c74412c029", "model/rec.onnx": "model/rec.onnx?v=92f0b7785e", "model/rec.onnx.gz": "model/rec.onnx.gz?v=5a0cb3ef40", "model/gputest.json": "model/gputest.json?v=785f61f716", "engine-pyc.zip": "engine-pyc.zip?v=bf17c2dff9"};   // file -> file?v=<content hash> (engine/webbuild.py)
   const A = (f) => here + (ASSETS[f] || f);
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent));
   const cores = navigator.hardwareConcurrency || 4;
@@ -361,17 +361,16 @@
   let booted = null, engineUp = null, ui = null, last = null, fullDone, fullFail;
   const full = new Promise((res, rej) => { fullDone = res; fullFail = rej; }); const timing = {};
   full.catch(() => {});
-  function boot() {
-    if (booted) return booted;
-    worker = new Worker(A('worker.js'), { type: 'module' });
-    engineUp = new Promise((res, rej) => {
-      worker.onmessage = async (e) => {
+  // one engine worker: its answers to the page's requests (model runs, renders) go back to it
+  function spawn() {
+    const w = new Worker(A('worker.js'), { type: 'module' });
+    const up = new Promise((res, rej) => {
+      w.onmessage = async (e) => {
         const m = e.data;
         if (m.type === 'progress') { last = m; if (ui) ui.set(m.text, m.pct); }
         else if (m.type === 'ready') {
           Object.assign(timing, m.timing); res();
-          // the engine stopped later (a phone out of memory): a fresh page, which resumes the job where it was
-          worker.onerror = () => { try { sessionStorage.setItem('ek.crash', String(Date.now())); } catch (err) { /* */ } location.reload(); };
+          w.onerror = () => lost(w);          // stopped later (a phone out of memory): a fresh engine, same page
         }
         else if (m.type === 'full') {
           if (m.error) fullFail(new Error(m.error)); else { Object.assign(timing, m.timing); fullDone(); setTimeout(prefetchOcr, 3000); }
@@ -380,24 +379,47 @@
         else if (m.type === 'infer') {
           infer(m.items).then((out) => {
             const tr = []; out.forEach((o) => tr.push(o.idx.buffer, o.conf.buffer, o.top.buffer, o.topp.buffer, ...(o.kidx ? [o.kidx.buffer, o.kp.buffer] : [])));
-            worker.postMessage({ type: 'inferred', id: m.id, out }, tr);
-          }, (err) => worker.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
+            w.postMessage({ type: 'inferred', id: m.id, out }, tr);
+          }, (err) => w.postMessage({ type: 'inferred', id: m.id, error: String(err && err.message || err) }));
         }
         else if (m.type === 'render') {
           try {
             const r = await render(m.req);
             const tr = [...r.pages.map((b) => b.buffer), ...(r.pdf ? [r.pdf.buffer] : []), ...(r.jpgs || []).map((b) => b.buffer)];
-            worker.postMessage({ type: 'rendered', id: m.id, result: r }, tr);
-          } catch (err) { worker.postMessage({ type: 'rendered', id: m.id, error: String(err && err.message || err) }); }
+            w.postMessage({ type: 'rendered', id: m.id, result: r }, tr);
+          } catch (err) { w.postMessage({ type: 'rendered', id: m.id, error: String(err && err.message || err) }); }
         }
       };
-      worker.onerror = (e) => rej(new Error(e.message || '엔진을 시작하지 못했습니다'));
+      w.onerror = (e) => rej(new Error(e.message || '엔진을 시작하지 못했습니다'));
     });
-    engineUp.catch(() => {});
-    worker.postMessage({ type: 'init', base: here, assets: ASSETS });
+    up.catch(() => {});
+    w.postMessage({ type: 'init', base: here, assets: ASSETS });
+    return [w, up];
+  }
+  function boot() {
+    if (booted) return booted;
+    [worker, engineUp] = spawn();
     booted = Promise.all([serviceWorker(), engineUp]);
     booted.catch(() => {});
     return booted;
+  }
+  // a fresh engine in this page (its memory starts empty; the saved exams and the job's progress are loaded
+  // again): when the engine hands its job over (exit 75, phones) or stopped
+  let restarting = null;
+  function restartEngine() {
+    if (restarting) return restarting;
+    restarting = (async () => {
+      const old = worker;
+      try { old && old.terminate(); } catch (e) { /* */ }
+      [worker, engineUp] = spawn();
+      await engineUp;
+    })();
+    restarting.finally(() => { restarting = null; }).catch(() => {});
+    return restarting;
+  }
+  function lost(w) {
+    if (w !== worker) return;
+    restartEngine().then(() => window.dispatchEvent(new Event('ek-engine-restarted')), () => location.reload());
   }
   try { boot(); } catch (e) { /* start() reports it */ }
 
@@ -415,5 +437,5 @@
     return started;
   }
 
-  window.EKLocal = { start, prepareFile, render, makePdf, warm, full, stats, timing };
+  window.EKLocal = { start, prepareFile, render, makePdf, warm, full, stats, timing, restartEngine };
 })();

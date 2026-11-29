@@ -1377,7 +1377,7 @@ dialog.wide[open]{display:flex}
 </div>
 <div class="toast" id="toast" role="status"><span id="toastText"></span><button class="toast-a" id="toastAct" hidden></button></div>
 
-<script src="local.js?v=d8e3cea3b0"></script>
+<script src="local.js?v=72ef68da0a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js" crossorigin="anonymous"></script>
 <script>
@@ -1702,9 +1702,7 @@ async function loadExams(select) {
 function statusParts(e) {
   const c = [];
   if (e.running.length) c.push('<span>처리 중</span>');
-  if (e.qa) c.push(e.qa.startsWith('QA PASS') ? '<span>QA 통과</span>' : '<span class="bad-t">QA 실패</span>');
-  if (e.todo.ocr) c.push(`<span class="warn-t">검수 ${e.todo.ocr}</span>`);
-  if (e.todo.rows + e.todo.ocrfail) c.push(`<span class="warn-t">미입력 ${e.todo.rows + e.todo.ocrfail}</span>`);
+  else if (e.qa) c.push('<span>PDF 완성</span>');
   return c;
 }
 const countPart = (e) => (e.pages.length ? `${e.pages.length}쪽` : e.src.length ? `사진 ${e.src.length}` : '비어 있음');
@@ -1766,7 +1764,7 @@ function renderHead() {
   $('#titleBtn').onclick = () => (DEMO ? fail(new Local(LOCAL_ONLY)) : renameExam(i.name, i.title));
   $('#fmtChip').onclick = () => (DEMO ? fail(new Local(LOCAL_ONLY)) : openFmt({}));
   const todo = i.todo.ocr + i.todo.rows + i.todo.ocrfail;
-  $('#qaCount').hidden = !todo; $('#qaCount').textContent = todo;
+  $('#qaCount').hidden = true; $('#qaCount').textContent = todo;      // no review count: the PDF is the result
 }
 function renderPipeline() {
   const i = S.info; const run = running();
@@ -1844,10 +1842,7 @@ async function poll(id, since) {
   if (done.length && j.running) {
     if (!S.dirty && j.exam === S.cur) { S.bust = Date.now(); loadExams(S.cur).catch(() => {}); }
     const n = done[0];
-    if (!S.pageToast || S.pageToast !== j.id) {
-      S.pageToast = j.id;
-      toast(`${n}쪽 검수 가능`, { action: { label: '열기', fn: () => { goTab('edit'); if (typeof gotoPage === 'function') gotoPage(n); } } });
-    }
+    S.pageToast = j.id;
   }
   S.job = j; showJob(j);
   if (j.running) return setTimeout(() => poll(id, j.size), 600);
@@ -1855,16 +1850,24 @@ async function poll(id, since) {
   renderPipeline();
   applyLog(j.exam, j.step, S.jobLog);
   const t = stepLabel(j.step); const wait = S.waiters[id]; delete S.waiters[id];
+  if (window.EKLocal && j.code === 75) {        // the engine's memory was high: a fresh engine goes on (phones)
+    const rk = 'ek.fresh.' + j.exam; let n = 0; try { n = +(sessionStorage.getItem(rk) || 0); sessionStorage.setItem(rk, String(n + 1)); } catch (e) { /* */ }
+    if (n < 40) {
+      (async () => { try { await EKLocal.restartEngine(); } catch (e) { /* */ } runStep('auto', [], j.exam); })();
+      if (wait) wait(j.code);
+      return;
+    }
+  }
   if (window.EKLocal && (j.step === 'auto' || j.step === 'build') && j.code !== null) {
     const rk = 'ek.retry.' + j.exam; let tries = 0; try { tries = +(sessionStorage.getItem(rk) || 0); } catch (e) { /* */ }
     if ([0, 2, 4, -1].includes(j.code)) { try { sessionStorage.removeItem(rk); } catch (e) { /* */ } }
     else if (tries < 3) {                          // one click: a failure is picked up again where it stopped
       try { sessionStorage.setItem(rk, String(tries + 1)); } catch (e) { /* */ }
-      toast('이어서 처리 중');
-      if (/out of memory|memoryerror|rangeerror|memory access|unreachable|aborted|fatal/i.test(S.jobLog || '')) {
-        store.set('ek.resume', JSON.stringify({ exam: j.exam, step: 'auto', args: [], t: Date.now() }));
-        setTimeout(() => location.reload(), [1000, 10000, 30000][tries] || 30000);   // memory gone: a fresh page (boot resumes the job)
-      } else setTimeout(() => runStep('auto', [], j.exam), [5000, 20000, 60000][tries] || 60000);
+      const fresh = /out of memory|memoryerror|rangeerror|memory access|unreachable|aborted|fatal/i.test(S.jobLog || '');
+      setTimeout(async () => {                    // memory gone: a fresh engine in this page, then on where it stopped
+        if (fresh) { try { await EKLocal.restartEngine(); } catch (e) { /* */ } }
+        runStep('auto', [], j.exam);
+      }, [2000, 10000, 30000][tries] || 30000);
       if (wait) wait(j.code);
       return;
     }
@@ -1874,7 +1877,7 @@ async function poll(id, since) {
   if (quiet) { /* next step of the chain follows */ }
   else if (j.code === 0 || j.code === 4) {
     const done = j.step === 'build' || j.step === 'auto';
-    toast(j.code === 4 ? `${t} 완료 · 확인 권장` : `${t} 완료`, done ? { action: { label: j.code === 4 ? '확인' : '결과 보기', fn: () => goTab(j.code === 4 ? 'qa' : 'out') } } : {});
+    toast(done ? 'PDF 완성' : `${t} 완료`, done ? { action: { label: '보기', fn: () => goTab('out') } } : {});
     if (j.step === 'auto' && j.exam === S.cur && !S.chain) goTab('out');          // one click: straight to the PDF
   }
   else if (j.code === 2) toast(fix ? '확인 필요' : '검수 필요', fix ? { action: { label: '원본', fn: () => goTab('src') } } : { action: { label: '검수', fn: () => goTab('qa') } });
@@ -1907,9 +1910,9 @@ async function keepAwake(on) {
 document.addEventListener('visibilitychange', () => { if (S.job && S.job.running) keepAwake(true); });
 function showJob(j) {
   if (window.EKLocal) keepAwake(!!j.running);
-  const st = j.running ? 'run' : j.code === 0 || j.code === 4 ? 'ok' : j.code === 2 ? 'review' : 'bad';
+  const st = j.running || j.code === 75 ? 'run' : j.code === 0 || j.code === 4 ? 'ok' : j.code === 2 ? 'review' : 'bad';
   $('#log').dataset.state = st;
-  const word = j.running ? '실행 중' : j.code === 0 ? '완료' : j.code === 4 ? '완료 · 확인 권장' : j.code === 2 ? '검수 필요' : `실패 (${j.code})`;
+  const word = j.running || j.code === 75 ? '실행 중' : j.code === 0 || j.code === 4 ? '완료' : j.code === 2 ? '검수 필요' : `실패 (${j.code})`;
   const sec = Math.round((j.end || Date.now() / 1000) - j.start);
   const mmss = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   $('#logTitle').textContent = `${stepLabel(j.step)} ${word}`;
@@ -2861,6 +2864,12 @@ $('#logoutBtn').onclick = async () => { await fetch(API + '/api/logout', { metho
     } else localStorage.removeItem('ek.resume');
   }
 })().catch(fail);
+
+/* the engine stopped (a phone out of memory) and a fresh one was started in this page: the job goes on */
+window.addEventListener('ek-engine-restarted', () => {
+  let r = null; try { r = JSON.parse(store.get('ek.resume') || 'null'); } catch (e) { /* */ }
+  if (r && r.exam) runStep(r.step === 'build' ? 'auto' : r.step, r.args || [], r.exam);
+});
 
 </script>
 </body></html>

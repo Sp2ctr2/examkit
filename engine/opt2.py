@@ -21,13 +21,13 @@ def _orig0(n):
 def orig(n):
     if n not in O:
         import memo
-        O[n] = __import__('rowdet').apply_masks(memo.cached('opt2', R + f'w{n}.png', lambda: _orig0(n)).astype(np.float32), n)
+        O[n] = __import__('rowdet').apply_masks(memo.cached('opt2', R + f'w{n}.png', lambda: _orig0(n)).copy(), n)   # 0/1 uint8
     return O[n]
 def raw(n):
     if n not in RW:
         m = cv2.resize(cv2.imread(W + f'/r{n}.png', 0), (PW, PH)); b = (m < 140).astype(np.uint8)
         h = __import__('morph').open_line(b, 120, 1)
-        RW[n] = (b & (1 - cv2.dilate(h, np.ones((5, 5), np.uint8)))).astype(np.float32)
+        RW[n] = b & (1 - cv2.dilate(h, np.ones((5, 5), np.uint8)))          # 0/1 uint8 (sums taken as float32)
     return RW[n]
 
 
@@ -179,10 +179,11 @@ def make_jobs(meta):
     par.prefetch(raw, sorted({meta[k]['n'] for k in keys}))                 # raw renders, in threads
     lsmin = float(os.environ.get('OPT2_LSMIN', -0.5))
     jobs = []
-    for key in keys:
+    last = {meta[k]['n']: i for i, k in enumerate(keys)}      # a page's images are dropped after its last line (memory)
+    for i, key in enumerate(keys):
         mt = meta[key]; n = mt['n']; cd = chars[key]; ch = cd['ch']
         rw = raw(n); y0, y1 = int(cd['y0']), int(cd['y1'])
-        prof = rw[y0:y1, :].sum(0)
+        prof = rw[y0:y1, :].sum(0, dtype=np.float32)
         lefts = np.array([c[1] for c in ch]); rights = np.array([c[2] for c in ch])
         isp = np.array([c[0] in ' \u00a0' for c in ch]); spb = np.concatenate([[0], np.cumsum(isp)[:-1]])
         idx = np.arange(len(ch)); base = lefts - lefts[0]
@@ -193,9 +194,10 @@ def make_jobs(meta):
         # original window: the whole row extent inside the column (+margin)
         y = mt['y']; wl = int(mt['x0']) - 30; wr = int(mt['x1']) + 30
         if mt['kind'] == 'L': wr = int(TGT_.get(key + 'p', {}).get('pr', mt['r'] + 60) - 84)
-        ob = blur(orig(n)[int(y - 15):int(y + 15), max(0, wl):min(PW, wr)].sum(0))
+        ob = blur(orig(n)[int(y - 15):int(y + 15), max(0, wl):min(PW, wr)].sum(0, dtype=np.float32))
         exp = int(mt['l']) - max(0, wl)
         jobs.append((key, slices, base, idx, spb, ob, exp - 40, exp + 40, int(isp.sum()), lsmin))
+        if last[n] == i: O.pop(n, None); RW.pop(n, None)
     return keys, jobs
 
 

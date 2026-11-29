@@ -110,7 +110,7 @@ async function init(b, A) {
   store = createStore(py.FS, '/work');
   await store.load(saved); lap('exams');
   if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)))
-    py.runPython("import os; os.environ['EK_MEMO_MB'] = '40'; os.environ['EK_OCR_PAGES'] = '1'");      // less cached, one page read at a time on phones (memory)
+    py.runPython("import os; os.environ['EK_MEMO_MB'] = '40'; os.environ['EK_OCR_PAGES'] = '1'; os.environ['EK_HEAP_MB'] = '600'");   // phones: less cached, one page read at a time, a fresh engine past 600 MB
   py.runPython("import sys; sys.path.insert(0, '/kit/engine'); import webrt; webrt.init()");
   rt = py.pyimport('webrt'); lap('init');
   store.setBusy(() => { const b = rt.busy(); if (b && b.toJs) { const a = b.toJs(); b.destroy(); return a; } return Array.from(b || []); });

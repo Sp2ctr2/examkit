@@ -69,9 +69,16 @@ def snap_clusters(vals, tol=4, minc=3):
     return cs
 upd = 0; report = []
 PASS = []
-for key, mt in meta.items():
+_last = {}
+for _i, (_k, _mt) in enumerate(meta.items()):
+    if _k in boxes: _last[_mt['n']] = _i
+_cur = [None]
+for _i, (key, mt) in enumerate(meta.items()):
     if key not in boxes: continue
     n = mt['n']; bx = boxes[key]
+    if _cur[0] is not None and _cur[0] != n and _last.get(_cur[0], -1) < _i:     # a page done: its images go (memory)
+        _o.pop(_cur[0], None); _m.pop(_cur[0], None)
+    _cur[0] = n
     by0 = Y0 + (bx['y0'] - Y0) / K; by1 = Y0 + (bx['y1'] - Y0) / K
     me = extent(mine(n), bx['x0'] - 3, bx['x1'] + 3, by0 - 2, by1 + 2)
     if me is None: continue
